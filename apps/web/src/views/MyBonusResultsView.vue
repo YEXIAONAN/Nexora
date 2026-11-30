@@ -8,6 +8,7 @@ import AlertBanner from '@/components/ui/AlertBanner.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageTabs from '@/components/ui/PageTabs.vue'
+import SkeletonPanel from '@/components/ui/SkeletonPanel.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import { formatBonusAmount } from '@/components/bonus/bonusPresentation'
 import { useTeamsStore } from '@/stores/teams'
@@ -105,10 +106,12 @@ onBeforeUnmount(() => {
         message="你可能不是该 Team 的活跃成员，或尚未加入该 Team 下的任何项目。奖金结果严格绑定本人身份与项目成员关系。"
       />
     </div>
-    <AlertBanner v-else-if="error" tone="danger" :message="error" />
-    <div v-else-if="loading" class="card space-y-2 p-4">
-      <div v-for="i in 3" :key="i" class="skeleton h-24" />
-    </div>
+    <AlertBanner v-else-if="error" tone="danger" :message="error">
+      <template #action>
+        <button type="button" class="btn btn-sm" :disabled="loading" @click="load">重试</button>
+      </template>
+    </AlertBanner>
+    <SkeletonPanel v-else-if="loading" :cards="2" />
 
     <template v-else-if="ready">
       <div v-if="results.length" class="space-y-3">

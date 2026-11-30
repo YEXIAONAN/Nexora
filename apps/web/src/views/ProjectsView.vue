@@ -7,9 +7,11 @@ import { getTeam, listTeamMembers, type Team, type TeamMember } from '@/api/team
 import ProjectForm from '@/components/projects/ProjectForm.vue'
 import ReviewInbox from '@/components/projects/ReviewInbox.vue'
 import AlertBanner from '@/components/ui/AlertBanner.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageTabs from '@/components/ui/PageTabs.vue'
+import SkeletonBlock from '@/components/ui/SkeletonBlock.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useTeamsStore } from '@/stores/teams'
@@ -124,17 +126,36 @@ onBeforeUnmount(() => {
       ]"
     />
 
-    <AlertBanner v-if="error" tone="danger" :message="error" />
-    <div v-if="loading" class="card space-y-2 p-4">
-      <div v-for="i in 3" :key="i" class="skeleton h-20" />
+    <AlertBanner v-if="error" tone="danger" :message="error">
+      <template #action>
+        <button type="button" class="btn btn-sm" :disabled="loading" @click="load">重试</button>
+      </template>
+    </AlertBanner>
+    <div v-if="loading" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div v-for="i in 3" :key="i" class="card p-5">
+        <div class="flex items-center justify-between">
+          <SkeletonBlock width="72px" height="20px" radius="6px" />
+          <SkeletonBlock width="40px" height="10px" />
+        </div>
+        <SkeletonBlock width="58%" height="14px" class="mt-5" />
+        <SkeletonBlock width="90%" height="9px" class="mt-3" />
+        <SkeletonBlock width="72%" height="9px" class="mt-2" />
+        <div class="mt-6 flex items-center justify-between border-t border-line pt-3">
+          <SkeletonBlock width="96px" height="9px" />
+          <SkeletonBlock width="64px" height="9px" />
+        </div>
+      </div>
     </div>
     <template v-if="ready">
       <ReviewInbox :team="teamId" />
       <section v-if="showCreate && canCreate" class="card">
         <div class="card-header">
-          <div>
-            <h3 class="card-title">创建项目</h3>
-            <p class="card-description">创建后你将成为项目负责人，并从团队中选择成员。</p>
+          <div class="flex items-start gap-3">
+            <span class="icon-tile icon-tile-accent"><AppIcon name="plus" :size="16" /></span>
+            <div>
+              <h3 class="card-title">创建项目</h3>
+              <p class="card-description">创建后你将成为项目负责人，并从团队中选择成员。</p>
+            </div>
           </div>
         </div>
         <fieldset class="card-body" :disabled="busy">
@@ -151,7 +172,7 @@ onBeforeUnmount(() => {
           v-for="p in projects"
           :key="p.id"
           :to="{ name: 'project-detail', params: { teamId: p.team_id, projectId: p.id } }"
-          class="card group flex flex-col transition-colors hover:border-line-strong"
+          class="card card-interactive group flex flex-col"
         >
           <div class="card-body flex-1">
             <div class="flex items-center justify-between gap-2">
@@ -160,20 +181,37 @@ onBeforeUnmount(() => {
                 :tone="p.status === 'archived' ? 'neutral' : 'success'"
                 dot
               />
-              <span v-if="p.can_manage" class="text-meta text-accent-strong">我负责</span>
+              <span v-if="p.can_manage" class="text-meta font-medium text-accent-strong"
+                >我负责</span
+              >
             </div>
-            <h3
-              class="mt-4 text-title font-semibold text-ink transition-colors group-hover:text-accent-strong"
-            >
-              {{ p.name }}
-            </h3>
-            <p class="mt-2 line-clamp-3 text-caption leading-5 text-ink-muted">
-              {{ p.description || '暂无项目描述' }}
-            </p>
+            <div class="mt-4 flex items-start gap-3">
+              <span class="icon-tile h-9 w-9" aria-hidden="true">
+                <AppIcon name="folder" :size="16" />
+              </span>
+              <div class="min-w-0">
+                <h3
+                  class="truncate text-title font-semibold text-ink transition-colors group-hover:text-accent-strong"
+                >
+                  {{ p.name }}
+                </h3>
+                <p class="mt-1 line-clamp-2 min-h-9 text-caption leading-5 text-ink-muted">
+                  {{ p.description || '暂无项目描述' }}
+                </p>
+              </div>
+            </div>
           </div>
           <div class="card-footer text-meta text-ink-subtle">
-            <span>负责人 {{ leadName(p.lead_id) }}</span>
-            <span>创建于 {{ p.created_at.slice(0, 10) }}</span>
+            <span class="inline-flex items-center gap-1.5">
+              <AppIcon name="user" :size="12" />
+              负责人 {{ leadName(p.lead_id) }}
+            </span>
+            <span>{{ p.created_at.slice(0, 10) }}</span>
+            <AppIcon
+              name="arrow-right"
+              :size="14"
+              class="text-ink-subtle opacity-0 transition-opacity group-hover:opacity-100"
+            />
           </div>
         </RouterLink>
       </div>

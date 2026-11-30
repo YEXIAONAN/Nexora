@@ -23,6 +23,7 @@ import AlertBanner from '@/components/ui/AlertBanner.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageTabs from '@/components/ui/PageTabs.vue'
+import SkeletonList from '@/components/ui/SkeletonList.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useTeamsStore } from '@/stores/teams'
@@ -73,6 +74,11 @@ const actionsEnabled = computed(
 
 function messageOf(reason: unknown): string {
   return reason instanceof ApiError ? reason.message : '无法连接到 Nexora API'
+}
+
+function initials(value: string): string {
+  const trimmed = value.trim()
+  return trimmed ? trimmed.slice(0, 2).toUpperCase() : 'N'
 }
 
 function clearTeamState(): void {
@@ -298,9 +304,26 @@ async function cancelInvite(invitation: TeamInvitation): Promise<void> {
           <span class="badge">{{ members.length }} 名成员</span>
         </div>
 
-        <div v-if="loading && members.length === 0" class="space-y-2 p-4">
-          <div v-for="i in 3" :key="i" class="skeleton h-14" />
+        <div class="grid grid-cols-3 divide-x divide-line border-b border-line">
+          <div class="px-5 py-3">
+            <p class="text-meta text-ink-subtle">团队名称</p>
+            <p class="mt-0.5 truncate text-caption font-medium text-ink">
+              {{ team?.name ?? '加载中…' }}
+            </p>
+          </div>
+          <div class="px-5 py-3">
+            <p class="text-meta text-ink-subtle">我的角色</p>
+            <p class="mt-0.5 text-caption font-medium text-ink">
+              {{ permissions ? teamRoleLabel(permissions.role) : '—' }}
+            </p>
+          </div>
+          <div class="px-5 py-3">
+            <p class="text-meta text-ink-subtle">待处理邀请</p>
+            <p class="mt-0.5 text-caption font-medium text-ink">{{ pendingInvitations.length }}</p>
+          </div>
         </div>
+
+        <SkeletonList v-if="loading && members.length === 0" :rows="4" :action="false" />
 
         <ul v-else class="divide-y divide-line">
           <li
@@ -309,18 +332,34 @@ async function cancelInvite(invitation: TeamInvitation): Promise<void> {
             class="list-row"
             :data-user-id="member.user_id"
           >
-            <div class="min-w-0">
-              <p class="flex flex-wrap items-center gap-2 text-body font-medium text-ink">
-                <span class="truncate">{{ member.display_name || member.username }}</span>
-                <span class="font-mono text-caption text-ink-subtle">@{{ member.username }}</span>
-                <span v-if="member.user_id === auth.user?.id" class="badge">我</span>
-              </p>
-              <p class="mt-0.5 text-caption text-ink-subtle">
-                加入于 {{ formatDateTime(member.joined_at) }}
-              </p>
+            <div class="flex min-w-0 items-center gap-3">
+              <span
+                class="avatar h-9 w-9"
+                :class="member.role === 'owner' ? '' : 'avatar-neutral'"
+                aria-hidden="true"
+              >
+                {{ initials(member.display_name || member.username) }}
+              </span>
+              <div class="min-w-0">
+                <p class="flex flex-wrap items-center gap-2 text-body font-medium text-ink">
+                  <span class="truncate">{{ member.display_name || member.username }}</span>
+                  <span class="font-mono text-caption font-normal text-ink-subtle"
+                    >@{{ member.username }}</span
+                  >
+                  <span v-if="member.user_id === auth.user?.id" class="badge">我</span>
+                </p>
+                <p class="mt-0.5 text-meta text-ink-subtle">
+                  加入于 {{ formatDateTime(member.joined_at) }}
+                </p>
+              </div>
             </div>
             <div class="flex shrink-0 flex-wrap items-center gap-2">
-              <StatusBadge :label="teamRoleLabel(member.role)" />
+              <StatusBadge
+                :label="teamRoleLabel(member.role)"
+                :tone="
+                  member.role === 'owner' ? 'success' : member.role === 'admin' ? 'info' : 'neutral'
+                "
+              />
               <select
                 v-if="roleOptions(member).length > 0"
                 class="form-select h-8 w-auto py-0"

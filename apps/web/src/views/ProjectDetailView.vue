@@ -11,9 +11,12 @@ import TaskDetail from '@/components/projects/TaskDetail.vue'
 import ReviewersPanel from '@/components/projects/ReviewersPanel.vue'
 import AlertBanner from '@/components/ui/AlertBanner.vue'
 import AppDrawer from '@/components/ui/AppDrawer.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import SkeletonDetail from '@/components/ui/SkeletonDetail.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
+import { useSkeleton } from '@/composables/useSkeleton'
 import { useTeamsStore } from '@/stores/teams'
 import { useUiStore } from '@/stores/ui'
 import { formatDateTime } from '@/utils/format'
@@ -36,6 +39,7 @@ const tree = ref<tasksAPI.TaskTree | null>(null),
   reports = ref<tasksAPI.ProgressReport[]>([])
 const loading = ref(false),
   busy = ref(false),
+  refreshing = ref(false),
   error = ref(''),
   success = ref(''),
   confirmed = ref(''),
@@ -67,6 +71,8 @@ let generation = 0,
 const ready = computed(
   () => confirmed.value === contextKey.value && !!project.value && !!tree.value && !loading.value,
 )
+const showSkeleton = useSkeleton(loading)
+const progressPct = computed(() => (tree.value?.progress.progress_bps ?? 0) / 10000)
 const canManage = computed(() => ready.value && project.value?.can_manage === true)
 const selected = computed(() => tree.value?.tasks.find((t) => t.id === selectedId.value))
 const completedLeaves = computed(
@@ -99,17 +105,22 @@ const errorText = (e: unknown) =>
           : ''
       }`
     : '操作失败，请重试'
-async function load() {
+async function load(options: { silent?: boolean } = {}) {
+  const silent = options.silent === true
   const team = teamId.value,
     id = projectId.value,
     key = contextKey.value,
     gen = ++generation
-  confirmed.value = ''
-  loading.value = true
+  if (!silent) {
+    confirmed.value = ''
+    loading.value = true
+    history.value = []
+    historyGeneration++
+    historyLoading.value = false
+  } else {
+    refreshing.value = true
+  }
   error.value = ''
-  history.value = []
-  historyGeneration++
-  historyLoading.value = false
   try {
     const [p, m, tm, ms, tr, ss] = await Promise.all([
       projectsAPI.getProject(team, id),
@@ -151,12 +162,15 @@ async function load() {
   } catch (e) {
     if (gen === generation && key === contextKey.value) {
       error.value = errorText(e)
-      project.value = null
-      tree.value = null
+      if (!silent) {
+        project.value = null
+        tree.value = null
+      }
     }
   } finally {
     if (gen === generation && key === contextKey.value) {
-      loading.value = false
+      if (!silent) loading.value = false
+      refreshing.value = false
       void loadTaskReports()
     }
   }
@@ -175,7 +189,7 @@ async function run(action: (team: string, project: string) => Promise<unknown>) 
     if (key !== contextKey.value || mutation !== mutationGeneration) return
     creatingTask.value = false
     editingTask.value = false
-    await load()
+    await load({ silent: true })
     if (key === contextKey.value && mutation === mutationGeneration && ready.value)
       success.value = '操作已保存，工作区已更新。'
   } catch (e) {
@@ -367,22 +381,6 @@ function listProgressLabel(task: tasksAPI.Task): string {
       return progressPercent(task)
   }
 }
-function statusDot(status: string): string {
-  switch (status) {
-    case 'in_progress':
-      return 'bg-accent'
-    case 'awaiting_review':
-      return 'bg-warning'
-    case 'completed':
-      return 'bg-accent'
-    case 'rejected':
-      return 'bg-danger'
-    case 'cancelled':
-      return 'bg-ink-subtle'
-    default:
-      return 'bg-line-strong'
-  }
-}
 watch(selectedId, () => {
   history.value = []
   historyLoading.value = false
@@ -415,6 +413,7 @@ watch(
     selectedId.value = ''
     success.value = ''
     busy.value = false
+    refreshing.value = false
     tab.value = 'tasks'
     creatingTask.value = false
     editingTask.value = false
@@ -437,8 +436,13 @@ onBeforeUnmount(() => {
   <div class="page-stack">
     <PageHeader
       eyebrow="项目工作区"
-      :title="project?.name || '项目'"
-      :description="project?.description || '把计划拆成任务，让每一步进展有据可查。'"
+      :title="project?.name || (loading || showSkeleton ? '正在载入项目' : '项目')"
+      :description="
+        project?.description ||
+        (loading || showSkeleton
+          ? '正在加载项目任务、成员与计划…'
+          : '把计划拆成任务，让每一步进展有据可查。')
+      "
       :crumbs="[
         { label: '项目', to: `/teams/${teamId}/projects` },
         { label: project?.name || '项目工作区' },
@@ -457,54 +461,90 @@ onBeforeUnmount(() => {
         <RouterLink class="btn" :to="`/teams/${teamId}/projects/${projectId}/bonus-rounds`"
           >奖金管理</RouterLink
         >
-        <button class="btn" :disabled="busy" @click="load">刷新工作区</button>
+        <button class="btn" :disabled="busy || refreshing" @click="load({ silent: true })">
+          <AppIcon name="refresh" :size="15" :class="busy || refreshing ? 'animate-spin' : ''" />
+          刷新工作区
+        </button>
       </template>
     </PageHeader>
 
-    <AlertBanner v-if="error" tone="danger" :message="error" />
+    <AlertBanner v-if="error" tone="danger" :message="error">
+      <template #action>
+        <button type="button" class="btn btn-sm" @click="load()">重试</button>
+      </template>
+    </AlertBanner>
     <AlertBanner v-if="success && !error" tone="success" :message="success" />
-    <div v-if="loading" class="card space-y-2 p-4">
-      <div v-for="i in 3" :key="i" class="skeleton h-20" />
-    </div>
-    <button v-if="!loading && !ready" class="btn" @click="load">重新加载项目</button>
+    <SkeletonDetail v-if="showSkeleton" :tabs="6" />
+    <button v-else-if="!loading && !ready" class="btn" @click="load()">重新加载项目</button>
     <template v-if="ready && project && tree">
       <section class="card">
         <div class="card-body">
-          <div class="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <p class="field-label">项目有效进度</p>
-              <strong
-                data-testid="project-progress"
-                class="mt-1 block text-display font-semibold text-accent-strong"
-              >
-                {{ taskActions.percent(tree.progress.progress_bps) }}
-              </strong>
+          <div class="flex flex-col gap-5 sm:flex-row sm:items-center">
+            <div class="flex items-center gap-4">
+              <div class="relative h-16 w-16 shrink-0">
+                <svg viewBox="0 0 36 36" class="h-16 w-16 -rotate-90" aria-hidden="true">
+                  <circle
+                    cx="18"
+                    cy="18"
+                    r="15.5"
+                    fill="none"
+                    stroke="var(--line)"
+                    stroke-width="3.5"
+                  />
+                  <circle
+                    cx="18"
+                    cy="18"
+                    r="15.5"
+                    fill="none"
+                    stroke="var(--accent)"
+                    stroke-width="3.5"
+                    stroke-linecap="round"
+                    :stroke-dasharray="`${progressPct * 97.39} 97.39`"
+                  />
+                </svg>
+                <span
+                  class="absolute inset-0 flex items-center justify-center text-caption font-semibold text-ink"
+                >
+                  {{ Math.round(progressPct * 100) }}%
+                </span>
+              </div>
+              <div>
+                <p class="field-label">项目有效进度</p>
+                <strong
+                  data-testid="project-progress"
+                  class="mt-0.5 block text-[24px] leading-8 font-semibold tracking-tight text-ink"
+                >
+                  {{ taskActions.percent(tree.progress.progress_bps) }}
+                </strong>
+                <p class="mt-0.5 text-meta text-ink-subtle">按叶子工作量汇总，验收后计入</p>
+              </div>
             </div>
-            <dl class="flex flex-wrap gap-x-8 gap-y-2 text-caption">
+            <div class="hidden h-12 w-px bg-line sm:block" aria-hidden="true" />
+            <dl class="grid flex-1 grid-cols-2 gap-x-6 gap-y-3 text-caption sm:grid-cols-4">
               <div>
                 <dt class="text-ink-subtle">有效叶子任务</dt>
-                <dd class="mt-0.5 font-medium text-ink">{{ tree.progress.leaf_count }}</dd>
+                <dd class="mt-0.5 text-body font-medium text-ink">
+                  {{ tree.progress.leaf_count }}
+                </dd>
               </div>
               <div>
                 <dt class="text-ink-subtle">已完成</dt>
-                <dd class="mt-0.5 font-medium text-ink">{{ completedLeaves }}</dd>
+                <dd class="mt-0.5 text-body font-medium text-ink">{{ completedLeaves }}</dd>
               </div>
               <div>
                 <dt class="text-ink-subtle">项目成员</dt>
-                <dd class="mt-0.5 font-medium text-ink">{{ members.length }}</dd>
+                <dd class="mt-0.5 text-body font-medium text-ink">{{ members.length }}</dd>
               </div>
               <div>
                 <dt class="text-ink-subtle">项目负责人</dt>
-                <dd class="mt-0.5 font-medium text-ink">{{ leadName }}</dd>
+                <dd class="mt-0.5 truncate text-body font-medium text-ink">{{ leadName }}</dd>
               </div>
             </dl>
           </div>
-          <div class="progress-track mt-4">
+          <div class="progress-track mt-5">
             <div class="progress-bar" :style="{ width: `${tree.progress.progress_bps / 100}%` }" />
           </div>
-          <p class="mt-2 text-meta text-ink-subtle">
-            按叶子工作量汇总，取消任务不参与计算。正式完成需要验收。
-          </p>
+          <p class="mt-2 text-meta text-ink-subtle">取消任务不参与计算。正式完成需要独立验收。</p>
         </div>
       </section>
 
@@ -521,8 +561,10 @@ onBeforeUnmount(() => {
           {{ item.label }}
         </button>
       </nav>
-      <fieldset :disabled="busy" class="min-w-0 space-y-5">
-        <p v-if="busy" role="status" class="text-caption text-ink-muted">正在保存…</p>
+      <fieldset :disabled="busy || refreshing" class="min-w-0 space-y-5">
+        <p v-if="busy || refreshing" role="status" class="text-caption text-ink-muted">
+          {{ busy ? '正在保存…' : '正在同步最新数据…' }}
+        </p>
         <section v-if="tab === 'overview'" class="space-y-5">
           <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
             <div class="card">
@@ -652,21 +694,33 @@ onBeforeUnmount(() => {
                   v-for="t in taskRows"
                   :key="t.id"
                   type="button"
-                  class="group flex w-full items-center gap-3 py-2.5 pr-3 text-left transition"
-                  :class="selectedId === t.id ? 'bg-accent-soft' : 'hover:bg-surface-muted'"
-                  :style="{ paddingLeft: `${12 + (t.depth - 1) * 16}px` }"
+                  class="group flex w-full items-center gap-3 border-l-2 py-2.5 pr-3 text-left transition-colors"
+                  :class="
+                    selectedId === t.id
+                      ? 'border-accent bg-accent-soft/70'
+                      : 'border-transparent hover:bg-surface-hover'
+                  "
+                  :style="{ paddingLeft: `${10 + (t.depth - 1) * 16}px` }"
                   :aria-pressed="selectedId === t.id"
                   @click="selectedId = t.id"
                 >
                   <span
-                    class="h-1.5 w-1.5 shrink-0 rounded-full"
-                    :class="statusDot(t.status)"
+                    class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[9px] font-semibold uppercase"
+                    :class="
+                      t.status === 'completed'
+                        ? 'border-line bg-surface-muted text-ink-subtle'
+                        : selectedId === t.id
+                          ? 'border-accent/30 bg-surface text-accent-strong'
+                          : 'border-line bg-surface text-ink-muted'
+                    "
                     aria-hidden="true"
-                  />
+                  >
+                    {{ ownerLabel(t).slice(0, 1) }}
+                  </span>
                   <span class="min-w-0 grow">
                     <span class="flex items-center gap-1.5">
                       <span
-                        class="truncate text-sm font-medium"
+                        class="truncate text-[13px] font-medium"
                         :class="t.status === 'completed' ? 'text-ink-muted' : 'text-ink'"
                         >{{ t.title }}</span
                       >
@@ -718,7 +772,13 @@ onBeforeUnmount(() => {
                 icon="check"
                 title="还没有任务"
                 description="项目负责人可以创建任务，并从项目成员中选择负责人和协作者。"
-              />
+              >
+                <template v-if="canManage" #action>
+                  <button type="button" class="btn btn-primary btn-sm" @click="toggleTaskCreation">
+                    创建第一个任务
+                  </button>
+                </template>
+              </EmptyState>
             </section>
             <section v-if="selected" class="card min-w-0 overflow-hidden xl:sticky xl:top-4">
               <TaskDetail
@@ -760,7 +820,7 @@ onBeforeUnmount(() => {
                 @history="loadHistory"
                 @report="submitReport"
                 @refresh-reports="loadTaskReports()"
-                @changed="load"
+                @changed="load({ silent: true })"
               />
             </section>
             <div v-else class="card">

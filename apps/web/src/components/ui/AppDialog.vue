@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 
 const props = withDefaults(
@@ -12,6 +12,8 @@ const props = withDefaults(
   { description: '', size: 'md' },
 )
 const emit = defineEmits<{ close: [] }>()
+const closeButton = ref<HTMLButtonElement | null>(null)
+let restoreFocus: HTMLElement | null = null
 
 const width: Record<string, string> = {
   sm: 'max-w-sm',
@@ -27,8 +29,15 @@ watch(
   () => props.open,
   (open) => {
     document.body.style.overflow = open ? 'hidden' : ''
-    if (open) window.addEventListener('keydown', onKey)
-    else window.removeEventListener('keydown', onKey)
+    if (open) {
+      restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      window.addEventListener('keydown', onKey)
+      void nextTick(() => closeButton.value?.focus())
+    } else {
+      window.removeEventListener('keydown', onKey)
+      restoreFocus?.focus()
+      restoreFocus = null
+    }
   },
   { immediate: true },
 )
@@ -41,12 +50,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <Transition
-      enter-active-class="transition duration-150"
-      enter-from-class="opacity-0"
-      leave-active-class="transition duration-100"
-      leave-to-class="opacity-0"
-    >
+    <Transition name="modal">
       <div
         v-if="open"
         class="overlay-backdrop items-center justify-center px-4"
@@ -55,13 +59,14 @@ onBeforeUnmount(() => {
         :aria-label="title"
         @click.self="emit('close')"
       >
-        <div class="dialog" :class="width[size]">
+        <div class="dialog max-h-[calc(100vh-2rem)] overflow-y-auto" :class="width[size]">
           <div class="dialog-header">
             <div class="min-w-0">
               <h3 class="text-title font-semibold text-ink">{{ title }}</h3>
               <p v-if="description" class="card-description">{{ description }}</p>
             </div>
             <button
+              ref="closeButton"
               type="button"
               class="btn btn-ghost btn-icon-sm"
               aria-label="关闭"

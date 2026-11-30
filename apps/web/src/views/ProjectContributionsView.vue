@@ -14,6 +14,7 @@ import AlertBanner from '@/components/ui/AlertBanner.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageTabs from '@/components/ui/PageTabs.vue'
+import SkeletonPanel from '@/components/ui/SkeletonPanel.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useTeamsStore } from '@/stores/teams'
 const route = useRoute(),
@@ -146,10 +147,19 @@ async function create(taskID: string, reviewID: string) {
       ]"
     />
 
-    <AlertBanner v-if="error" tone="danger" :message="error" />
-    <div v-if="loading" class="card space-y-2 p-4">
-      <div v-for="i in 3" :key="i" class="skeleton h-20" />
-    </div>
+    <AlertBanner v-if="error" tone="danger" :message="error">
+      <template #action>
+        <button
+          type="button"
+          class="btn btn-sm"
+          :disabled="loading || pending"
+          @click="resource.reload()"
+        >
+          重试
+        </button>
+      </template>
+    </AlertBanner>
+    <SkeletonPanel v-if="loading" :cards="2" />
     <AlertBanner
       v-if="auth.user && context === null"
       tone="warning"

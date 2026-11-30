@@ -33,14 +33,15 @@ onMounted(async () => {
     <div class="flex min-h-screen flex-col lg:pl-[var(--sidebar-width)]">
       <AppTopbar @open-nav="navOpen = true" />
 
-      <main id="main-content" class="app-main flex-1">
+      <main id="main-content" class="app-main flex-1" tabindex="-1">
         <slot />
       </main>
 
       <footer
-        class="mx-auto w-full max-w-[var(--content-max)] px-[var(--content-padding-x)] pb-6 text-meta text-ink-subtle"
+        class="mx-auto flex w-full max-w-[var(--content-max)] flex-wrap items-center justify-between gap-2 px-[var(--content-padding-x)] pb-6 text-meta text-ink-subtle"
       >
-        Nexora · 团队任务与贡献协作
+        <span>Nexora · 团队任务与贡献协作</span>
+        <span>数据按团队隔离 · 所有操作留痕</span>
       </footer>
     </div>
 

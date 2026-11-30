@@ -15,6 +15,7 @@ import { useAuthStore } from '@/stores/auth'
 import AlertBanner from '@/components/ui/AlertBanner.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import SkeletonPanel from '@/components/ui/SkeletonPanel.vue'
 import { useTeamsStore } from '@/stores/teams'
 import { formatDateTime } from '@/utils/format'
 
@@ -149,10 +150,14 @@ async function receive(row: ResultRow) {
         <button class="btn" :disabled="loading || pending" @click="reload()">刷新结果</button>
       </template>
     </PageHeader>
-    <AlertBanner v-if="error" tone="danger" :message="error" />
-    <div v-if="loading" class="card space-y-2 p-4">
-      <div v-for="i in 3" :key="i" class="skeleton h-20" />
-    </div>
+    <AlertBanner v-if="error" tone="danger" :message="error">
+      <template #action>
+        <button type="button" class="btn btn-sm" :disabled="loading || pending" @click="reload()">
+          重试
+        </button>
+      </template>
+    </AlertBanner>
+    <SkeletonPanel v-if="loading" :cards="2" />
     <AlertBanner
       v-if="auth.user && !key"
       tone="warning"

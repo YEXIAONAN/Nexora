@@ -8,6 +8,7 @@ import AlertBanner from '@/components/ui/AlertBanner.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageTabs from '@/components/ui/PageTabs.vue'
+import SkeletonPanel from '@/components/ui/SkeletonPanel.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import BonusRoundCreateForm from '@/components/bonus/BonusRoundCreateForm.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -187,10 +188,12 @@ onBeforeUnmount(() => {
         message="你可能不是该 Team 或 Project 的成员。奖金数据严格按 Team 与 Project 授权，平台管理员也不会自动获得访问权。"
       />
     </div>
-    <AlertBanner v-else-if="error" tone="danger" :message="error" />
-    <div v-else-if="loading" class="card space-y-2 p-4">
-      <div v-for="i in 3" :key="i" class="skeleton h-20" />
-    </div>
+    <AlertBanner v-else-if="error" tone="danger" :message="error">
+      <template #action>
+        <button type="button" class="btn btn-sm" :disabled="loading" @click="load">重试</button>
+      </template>
+    </AlertBanner>
+    <SkeletonPanel v-else-if="loading" :cards="2" />
 
     <template v-else-if="ready">
       <AlertBanner v-if="workspaceError" tone="danger" :message="`管理入口：${workspaceError}`" />

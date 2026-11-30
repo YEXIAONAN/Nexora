@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 
 const props = withDefaults(
@@ -12,6 +12,8 @@ const props = withDefaults(
   { eyebrow: '', width: 'max-w-[620px]' },
 )
 const emit = defineEmits<{ close: [] }>()
+const panel = ref<HTMLElement | null>(null)
+let restoreFocus: HTMLElement | null = null
 
 function onKey(event: KeyboardEvent): void {
   if (event.key === 'Escape' && props.open) emit('close')
@@ -21,8 +23,15 @@ watch(
   () => props.open,
   (open) => {
     document.body.style.overflow = open ? 'hidden' : ''
-    if (open) window.addEventListener('keydown', onKey)
-    else window.removeEventListener('keydown', onKey)
+    if (open) {
+      restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      window.addEventListener('keydown', onKey)
+      void nextTick(() => panel.value?.focus())
+    } else {
+      window.removeEventListener('keydown', onKey)
+      restoreFocus?.focus()
+      restoreFocus = null
+    }
   },
   { immediate: true },
 )
@@ -35,12 +44,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <Transition
-      enter-active-class="transition-opacity duration-150"
-      enter-from-class="opacity-0"
-      leave-active-class="transition-opacity duration-100"
-      leave-to-class="opacity-0"
-    >
+    <Transition name="drawer">
       <div
         v-if="open"
         class="overlay-backdrop justify-end"
@@ -48,8 +52,14 @@ onBeforeUnmount(() => {
         aria-modal="true"
         :aria-label="title"
       >
-        <div class="absolute inset-0 bg-black/30" aria-hidden="true" @click="emit('close')" />
-        <aside class="drawer-panel" :class="width">
+        <div class="absolute inset-0 bg-black/40" aria-hidden="true" @click="emit('close')" />
+        <aside
+          ref="panel"
+          class="drawer-panel outline-none"
+          :class="width"
+          tabindex="-1"
+          @keydown.esc="emit('close')"
+        >
           <header class="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
             <div class="min-w-0">
               <p v-if="eyebrow" class="eyebrow">{{ eyebrow }}</p>

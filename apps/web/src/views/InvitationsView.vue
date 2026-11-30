@@ -13,6 +13,7 @@ import AlertBanner from '@/components/ui/AlertBanner.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import SkeletonList from '@/components/ui/SkeletonList.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useTeamsStore } from '@/stores/teams'
 import { formatDateTime, teamRoleLabel } from '@/utils/format'
@@ -30,6 +31,11 @@ const busy = ref<string | null>(null)
 
 function messageOf(reason: unknown): string {
   return reason instanceof ApiError ? reason.message : '无法连接到 Nexora API'
+}
+
+function initials(value: string | undefined): string {
+  const trimmed = (value ?? '').trim()
+  return trimmed ? trimmed.slice(0, 2).toUpperCase() : 'N'
 }
 
 async function load(): Promise<void> {
@@ -111,8 +117,8 @@ function openTeam(invitation: TeamInvitation): void {
         <span class="badge">{{ invitations.length }}</span>
       </div>
 
-      <div v-if="loading" class="space-y-2 p-4">
-        <div v-for="i in 2" :key="i" class="skeleton h-16" />
+      <div v-if="loading" class="border-t border-line">
+        <SkeletonList :rows="2" :action="false" />
       </div>
 
       <EmptyState
@@ -122,21 +128,26 @@ function openTeam(invitation: TeamInvitation): void {
         description="团队管理员可以通过用户名邀请你加入。"
       />
 
-      <ul v-else class="divide-y divide-line">
+      <ul v-else class="divide-y divide-line border-t border-line">
         <li
           v-for="invitation in invitations"
           :key="invitation.id"
           class="list-row"
           :data-invitation-id="invitation.id"
         >
-          <div class="min-w-0">
-            <p class="flex flex-wrap items-center gap-2 text-body font-medium text-ink">
-              <span class="truncate">{{ invitation.team_name ?? '团队' }}</span>
-              <span class="badge">{{ teamRoleLabel(invitation.role) }}</span>
-            </p>
-            <p class="mt-1 text-caption text-ink-subtle">
-              有效期至 {{ formatDateTime(invitation.expires_at) }}
-            </p>
+          <div class="flex min-w-0 items-center gap-3">
+            <span class="avatar h-9 w-9" aria-hidden="true">
+              {{ initials(invitation.team_name) }}
+            </span>
+            <div class="min-w-0">
+              <p class="flex flex-wrap items-center gap-2 text-body font-medium text-ink">
+                <span class="truncate">{{ invitation.team_name ?? '团队' }}</span>
+                <span class="badge">{{ teamRoleLabel(invitation.role) }}</span>
+              </p>
+              <p class="mt-0.5 text-meta text-ink-subtle">
+                有效期至 {{ formatDateTime(invitation.expires_at) }}
+              </p>
+            </div>
           </div>
           <div class="flex shrink-0 flex-wrap items-center gap-2">
             <button

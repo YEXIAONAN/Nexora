@@ -20,6 +20,18 @@ export function formatRelativeTime(value: Date | null): string {
   return formatDateTime(value)
 }
 
+export function formatRelativeFromNow(value: string | null | undefined): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  const seconds = Math.round((Date.now() - date.getTime()) / 1000)
+  if (seconds < 60) return '刚刚'
+  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟前`
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} 小时前`
+  if (seconds < 86400 * 7) return `${Math.round(seconds / 86400)} 天前`
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
 export function teamRoleLabel(role: string | undefined): string {
   if (role === 'owner') return '所有者'
   if (role === 'admin') return '管理员'

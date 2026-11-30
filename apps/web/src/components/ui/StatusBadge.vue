@@ -34,7 +34,7 @@ const dotClass = computed(() => dotClasses[props.tone])
 
 <template>
   <span
-    class="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium"
+    class="inline-flex h-[22px] items-center gap-1.5 rounded-md border px-1.5 text-[11px] leading-none font-medium whitespace-nowrap"
     :class="classes"
   >
     <span v-if="dot" class="h-1.5 w-1.5 rounded-full" :class="dotClass" aria-hidden="true" />

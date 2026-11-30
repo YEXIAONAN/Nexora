@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '@/components/ui/AppIcon.vue'
+import AppTooltip from '@/components/ui/AppTooltip.vue'
 import type { IconName } from '@/components/ui/icons'
 import { useAuthStore } from '@/stores/auth'
 import { useTeamsStore } from '@/stores/teams'
@@ -32,7 +33,7 @@ const themeIcon = computed<IconName>(() => {
 
 const initials = computed(() => {
   const name = auth.displayName.trim()
-  return name ? name.slice(0, 2) : 'N'
+  return name ? name.slice(0, 2).toUpperCase() : 'N'
 })
 
 const userMenuOpen = ref(false)
@@ -76,7 +77,7 @@ async function logout(): Promise<void> {
 
 <template>
   <header
-    class="sticky top-0 z-20 flex h-[var(--topbar-height)] items-center gap-2 border-b border-line bg-canvas/90 px-3 backdrop-blur sm:px-5"
+    class="sticky top-0 z-20 flex h-[var(--topbar-height)] items-center gap-2 border-b border-line bg-canvas/85 px-3 backdrop-blur-md sm:px-5"
   >
     <button
       type="button"
@@ -87,9 +88,16 @@ async function logout(): Promise<void> {
       <AppIcon name="menu" :size="18" />
     </button>
 
-    <div class="flex min-w-0 items-center gap-2">
-      <h1 class="truncate text-caption font-semibold text-ink">{{ title }}</h1>
-      <span class="hidden text-meta text-ink-subtle xl:inline">/ {{ auth.displayName }}</span>
+    <div class="flex min-w-0 items-center gap-2 text-caption">
+      <RouterLink
+        to="/teams"
+        class="hidden max-w-[220px] items-center gap-1.5 truncate rounded-sm text-ink-muted transition-colors hover:text-ink sm:flex"
+      >
+        <AppIcon name="users" :size="14" class="shrink-0 text-ink-subtle" />
+        <span class="truncate">{{ teams.currentTeam?.name ?? '我的团队' }}</span>
+      </RouterLink>
+      <span class="hidden text-line-strong sm:inline" aria-hidden="true">/</span>
+      <h1 class="truncate font-semibold text-ink">{{ title }}</h1>
     </div>
 
     <div class="ml-auto flex items-center gap-1">
@@ -105,26 +113,23 @@ async function logout(): Promise<void> {
         </option>
       </select>
 
-      <RouterLink
-        v-if="auth.isAuthenticated"
-        to="/invitations"
-        class="btn btn-ghost btn-icon"
-        aria-label="邀请收件箱"
-        title="邀请收件箱"
-      >
-        <AppIcon name="bell" :size="17" />
-      </RouterLink>
+      <AppTooltip v-if="auth.isAuthenticated" text="邀请收件箱" align="right">
+        <RouterLink to="/invitations" class="btn btn-ghost btn-icon" aria-label="邀请收件箱">
+          <AppIcon name="bell" :size="17" />
+        </RouterLink>
+      </AppTooltip>
 
-      <button
-        type="button"
-        class="btn btn-ghost h-9 gap-2 px-2.5"
-        :aria-label="`主题：${themeLabel}`"
-        :title="`主题：${themeLabel}`"
-        @click="cycleTheme"
-      >
-        <AppIcon :name="themeIcon" :size="16" />
-        <span class="hidden text-meta xl:inline">{{ themeLabel }}</span>
-      </button>
+      <AppTooltip :text="`主题：${themeLabel}`" align="right">
+        <button
+          type="button"
+          class="btn btn-ghost h-9 gap-2 px-2.5"
+          :aria-label="`主题：${themeLabel}`"
+          @click="cycleTheme"
+        >
+          <AppIcon :name="themeIcon" :size="16" />
+          <span class="hidden text-meta xl:inline">{{ themeLabel }}</span>
+        </button>
+      </AppTooltip>
 
       <div v-if="auth.isAuthenticated" ref="userMenuRef" class="relative hidden sm:block">
         <button
@@ -135,7 +140,7 @@ async function logout(): Promise<void> {
           @click.stop="userMenuOpen = !userMenuOpen"
         >
           <span class="avatar h-7 w-7 text-meta" aria-hidden="true">{{ initials }}</span>
-          <div class="leading-tight">
+          <div class="hidden leading-tight md:block">
             <p class="max-w-[120px] truncate text-meta font-medium text-ink">
               {{ auth.displayName }}
             </p>
@@ -148,7 +153,7 @@ async function logout(): Promise<void> {
           <AppIcon name="chevron-down" :size="13" class="text-ink-subtle" />
         </button>
 
-        <div v-if="userMenuOpen" class="dropdown w-52" role="menu">
+        <div v-if="userMenuOpen" class="dropdown w-56" role="menu">
           <div class="border-b border-line px-3 py-2.5">
             <p class="truncate text-caption font-medium text-ink">{{ auth.displayName }}</p>
             <p class="truncate font-mono text-meta text-ink-subtle">@{{ auth.user?.username }}</p>
@@ -185,16 +190,11 @@ async function logout(): Promise<void> {
         </div>
       </div>
 
-      <button
-        v-if="auth.isAuthenticated"
-        type="button"
-        class="btn btn-ghost btn-icon"
-        aria-label="退出登录"
-        title="退出登录"
-        @click="logout"
-      >
-        <AppIcon name="logout" :size="16" />
-      </button>
+      <AppTooltip v-if="auth.isAuthenticated" text="退出登录" align="right">
+        <button type="button" class="btn btn-ghost btn-icon" aria-label="退出登录" @click="logout">
+          <AppIcon name="logout" :size="16" />
+        </button>
+      </AppTooltip>
     </div>
   </header>
 </template>

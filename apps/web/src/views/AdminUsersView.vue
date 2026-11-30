@@ -16,6 +16,7 @@ import AppDialog from '@/components/ui/AppDialog.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import SkeletonTable from '@/components/ui/SkeletonTable.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 
@@ -237,12 +238,11 @@ onMounted(load)
       </template>
     </AlertBanner>
 
-    <div class="card overflow-hidden">
-      <div v-if="loading" class="divide-y divide-line">
-        <div v-for="i in 5" :key="i" class="h-14 animate-pulse bg-surface-muted/60" />
-      </div>
+    <SkeletonTable v-if="loading" :rows="6" :columns="3" />
+
+    <div v-else class="card overflow-hidden">
       <EmptyState
-        v-else-if="users.length === 0"
+        v-if="users.length === 0"
         icon="search"
         title="没有匹配的账号"
         description="调整搜索关键词，或创建新的用户。"
@@ -335,7 +335,7 @@ onMounted(load)
           </tbody>
         </table>
       </div>
-      <div v-if="!loading && total > limit" class="pagination">
+      <div v-if="total > limit" class="pagination">
         <p class="text-caption text-ink-muted">第 {{ page }} / {{ pages }} 页</p>
         <div class="flex gap-2">
           <button type="button" class="btn btn-sm" :disabled="offset === 0" @click="changePage(-1)">

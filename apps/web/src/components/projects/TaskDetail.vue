@@ -14,6 +14,7 @@ import {
 } from '@/api/tasks'
 import ProgressReportPanel from '@/components/projects/ProgressReportPanel.vue'
 import SubmissionPanel from '@/components/projects/SubmissionPanel.vue'
+import StatusBadge from '@/components/ui/StatusBadge.vue'
 import { formatDateTime } from '@/utils/format'
 
 const props = withDefaults(
@@ -104,9 +105,28 @@ const acceptance = computed(() => {
       return { label: '未提交验收', tone: 'neutral' as const }
   }
 })
+const statusTone = computed(() => {
+  switch (props.task.status) {
+    case 'completed':
+      return 'success' as const
+    case 'awaiting_review':
+      return 'warning' as const
+    case 'rejected':
+      return 'danger' as const
+    case 'in_progress':
+      return 'info' as const
+    default:
+      return 'neutral' as const
+  }
+})
 const priority = computed(() => {
   const labels: Record<string, string> = { low: '低', normal: '普通', high: '高', urgent: '紧急' }
   return labels[props.task.priority] ?? props.task.priority
+})
+const priorityTone = computed(() => {
+  if (props.task.priority === 'urgent') return 'danger' as const
+  if (props.task.priority === 'high') return 'warning' as const
+  return 'neutral' as const
 })
 const tabs = computed(() => {
   const base: { id: TabId; label: string }[] = [
@@ -118,6 +138,7 @@ const tabs = computed(() => {
   if (editable.value) base.push({ id: 'settings', label: '设置' })
   return base
 })
+const collaborators = computed(() => props.task.collaborator_ids.map(memberName).join('、'))
 
 function memberName(id: string) {
   const member = props.members.find((m) => m.user_id === id)
@@ -130,13 +151,31 @@ function submitReport(input: ProgressReportInput) {
 
 <template>
   <section class="flex min-h-0 flex-col" aria-label="任务详情">
-    <header class="border-b border-line px-5 py-4">
+    <header class="border-b border-line px-5 pt-5 pb-4">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">
-          <p class="text-meta text-ink-subtle">
-            {{ task.depth }} 级 · {{ task.is_leaf ? '执行任务' : '汇总任务' }}
+          <p class="flex flex-wrap items-center gap-2 text-meta text-ink-subtle">
+            <span
+              class="inline-flex h-5 items-center rounded border border-line bg-surface-muted px-1.5 text-micro font-medium text-ink-muted"
+            >
+              {{ task.depth }} 级 · {{ task.is_leaf ? '执行任务' : '汇总任务' }}
+            </span>
+            <span v-if="task.blocked" class="text-warning">依赖阻塞</span>
           </p>
-          <h3 class="mt-1 text-lg font-semibold leading-6 text-ink">{{ task.title }}</h3>
+          <h3 class="mt-2 text-lg leading-6 font-semibold text-ink">{{ task.title }}</h3>
+          <div class="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <StatusBadge :label="taskStatusLabel[task.status]" :tone="statusTone" dot />
+            <StatusBadge :label="`优先级 ${priority}`" :tone="priorityTone" />
+            <span class="inline-flex items-center gap-1.5 text-meta text-ink-muted">
+              <span class="avatar h-5 w-5 text-[9px]" aria-hidden="true">{{
+                ownerName.slice(0, 1)
+              }}</span>
+              负责人 <span class="font-medium text-ink">{{ ownerName }}</span>
+            </span>
+            <span v-if="collaborators" class="text-meta text-ink-muted">
+              协作者 <span class="text-ink">{{ collaborators }}</span>
+            </span>
+          </div>
         </div>
         <div class="flex shrink-0 items-center gap-2">
           <button v-if="editable" class="btn btn-sm" type="button" @click="emit('edit')">
@@ -152,65 +191,40 @@ function submitReport(input: ProgressReportInput) {
           </button>
         </div>
       </div>
-      <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
-        <span class="badge">{{ taskStatusLabel[task.status] }}</span>
-        <span class="badge">优先级 {{ priority }}</span>
-        <span v-if="task.blocked" class="badge border-warning/30 bg-warning-soft text-warning"
-          >依赖阻塞</span
-        >
-        <span class="text-ink-subtle">负责人</span>
-        <span class="text-ink">{{ ownerName }}</span>
-        <template v-if="task.collaborator_ids.length">
-          <span class="text-ink-subtle">协作者</span>
-          <span class="text-ink">{{ task.collaborator_ids.map(memberName).join('、') }}</span>
-        </template>
-      </div>
     </header>
 
-    <div class="border-b border-line px-5 py-4">
-      <dl class="grid grid-cols-3 gap-4">
-        <div>
-          <dt class="field-label">最近上报进度</dt>
-          <dd class="mt-1 text-lg font-semibold text-ink">{{ task.actual_progress }}%</dd>
-          <p class="mt-0.5 text-meta text-ink-subtle">执行结果，不等于验收</p>
-        </div>
-        <div>
-          <dt class="field-label">汇总有效进度</dt>
-          <dd class="mt-1 text-lg font-semibold text-ink">
-            {{ percent(task.effective_progress_bps) }}
-          </dd>
-          <p class="mt-0.5 text-meta text-ink-subtle">
-            {{ task.is_leaf ? '执行中最高 79%，待验收 80%' : '按后代叶子任务加权汇总' }}
-          </p>
-        </div>
-        <div>
-          <dt class="field-label">验收状态</dt>
-          <dd class="mt-1">
-            <span
-              class="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium"
-              :class="{
-                'border-accent/30 bg-accent-soft text-accent-strong': acceptance.tone === 'success',
-                'border-warning/30 bg-warning-soft text-warning': acceptance.tone === 'warning',
-                'border-danger/30 bg-danger-soft text-danger': acceptance.tone === 'danger',
-                'border-line bg-surface-muted text-ink-muted': acceptance.tone === 'neutral',
-              }"
-              >{{ acceptance.label }}</span
-            >
-          </dd>
-          <p class="mt-0.5 text-meta text-ink-subtle">正式验收独立于进度上报</p>
-        </div>
-      </dl>
+    <div
+      class="grid grid-cols-1 divide-y divide-line border-b border-line sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+    >
+      <div class="px-5 py-3.5">
+        <p class="field-label">最近上报进度</p>
+        <p class="mt-0.5 text-[22px] leading-7 font-semibold text-ink">
+          {{ task.actual_progress }}%
+        </p>
+        <p class="mt-0.5 text-meta text-ink-subtle">执行结果，不等于验收</p>
+      </div>
+      <div class="px-5 py-3.5">
+        <p class="field-label">汇总有效进度</p>
+        <p class="mt-0.5 text-[22px] leading-7 font-semibold text-ink">
+          {{ percent(task.effective_progress_bps) }}
+        </p>
+        <p class="mt-0.5 text-meta text-ink-subtle">
+          {{ task.is_leaf ? '执行中最高 79%，待验收 80%' : '按后代叶子任务加权汇总' }}
+        </p>
+      </div>
+      <div class="px-5 py-3.5">
+        <p class="field-label">验收状态</p>
+        <p class="mt-1.5"><StatusBadge :label="acceptance.label" :tone="acceptance.tone" /></p>
+        <p class="mt-1 text-meta text-ink-subtle">正式验收独立于进度上报</p>
+      </div>
     </div>
 
-    <nav
-      class="flex gap-1 overflow-x-auto border-b border-line px-5 pt-3"
-      aria-label="任务详情导航"
-    >
+    <nav class="flex gap-1 overflow-x-auto border-b border-line px-4" aria-label="任务详情导航">
       <button
         v-for="item in tabs"
         :key="item.id"
         type="button"
-        class="rounded-t-md border-b-2 px-3 py-2 text-xs font-medium transition-colors"
+        class="border-b-2 px-3 py-2.5 text-xs font-medium transition-colors"
         :class="
           tab === item.id
             ? 'border-accent text-accent-strong'
@@ -226,12 +240,12 @@ function submitReport(input: ProgressReportInput) {
     <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
       <template v-if="tab === 'progress'">
         <div class="space-y-4">
-          <p v-if="task.description" class="whitespace-pre-wrap text-sm leading-6 text-ink-muted">
+          <p v-if="task.description" class="whitespace-pre-wrap text-body leading-6 text-ink-muted">
             {{ task.description }}
           </p>
           <p
             v-else
-            class="rounded-lg border border-dashed border-line px-4 py-3 text-xs text-ink-subtle"
+            class="rounded-control border border-dashed border-line px-4 py-3 text-caption text-ink-subtle"
           >
             暂无任务描述。
           </p>
@@ -245,7 +259,10 @@ function submitReport(input: ProgressReportInput) {
             @submit="submitReport"
             @refresh="emit('refreshReports')"
           />
-          <p v-else class="rounded-lg bg-surface-muted px-4 py-3 text-xs leading-5 text-ink-muted">
+          <p
+            v-else
+            class="rounded-control bg-surface-muted px-4 py-3 text-caption leading-5 text-ink-muted"
+          >
             汇总任务不接收进度上报。进度来自后代叶子任务；用「关联」查看子任务，或进入子任务上报。
           </p>
         </div>
@@ -261,7 +278,10 @@ function submitReport(input: ProgressReportInput) {
             @changed="emit('changed')"
           />
         </div>
-        <div v-else class="rounded-lg bg-surface-muted px-4 py-3 text-xs leading-5 text-ink-muted">
+        <div
+          v-else
+          class="rounded-control bg-surface-muted px-4 py-3 text-caption leading-5 text-ink-muted"
+        >
           汇总任务没有独立交付。请在叶子任务中提交成果并完成验收。
         </div>
       </template>
@@ -269,8 +289,10 @@ function submitReport(input: ProgressReportInput) {
       <template v-else-if="tab === 'relations'">
         <div class="space-y-5">
           <section>
-            <h4 class="text-xs font-semibold tracking-wide text-ink-subtle uppercase">任务层级</h4>
-            <div class="mt-2 space-y-1.5 text-sm">
+            <h4 class="text-meta font-semibold tracking-wide text-ink-subtle uppercase">
+              任务层级
+            </h4>
+            <div class="mt-2 space-y-1.5 text-body">
               <p v-if="parentTask" class="text-ink-muted">
                 父任务：<span class="text-ink">{{ parentTask.title }}</span>
               </p>
@@ -280,7 +302,7 @@ function submitReport(input: ProgressReportInput) {
                 <ul class="mt-1 space-y-1">
                   <li v-for="child in children" :key="child.id" class="text-ink">
                     · {{ child.title }}
-                    <span class="text-xs text-ink-subtle"
+                    <span class="text-meta text-ink-subtle"
                       >{{ taskStatusLabel[child.status] }} ·
                       {{ percent(child.effective_progress_bps) }}</span
                     >
@@ -291,30 +313,34 @@ function submitReport(input: ProgressReportInput) {
           </section>
 
           <section class="border-t border-line pt-4">
-            <h4 class="text-xs font-semibold tracking-wide text-ink-subtle uppercase">前置依赖</h4>
-            <p v-if="task.blocked" class="mt-2 text-xs text-warning">
+            <h4 class="text-meta font-semibold tracking-wide text-ink-subtle uppercase">
+              前置依赖
+            </h4>
+            <p v-if="task.blocked" class="mt-2 text-caption text-warning">
               前置任务尚未正式验收。取消前置任务不会解除阻塞。
             </p>
-            <p v-if="!deps.length" class="mt-2 text-xs text-ink-muted">暂无可见的前置依赖。</p>
+            <p v-if="!deps.length" class="mt-2 text-caption text-ink-muted">暂无可见的前置依赖。</p>
             <ul class="mt-2 space-y-2">
               <li
                 v-for="d in deps"
                 :key="d.id"
-                class="rounded-lg border border-line px-3 py-2 text-sm"
+                class="rounded-control border border-line px-3 py-2.5 text-body"
               >
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <span class="text-ink">{{
                     tasks.find((t) => t.id === d.predecessor_id)?.title ?? '前置任务'
                   }}</span>
-                  <span class="badge">{{
-                    d.ignored_at
-                      ? '已忽略'
-                      : tasks.find((t) => t.id === d.predecessor_id)?.status === 'completed'
-                        ? '已正式完成'
-                        : '待正式完成'
-                  }}</span>
+                  <StatusBadge
+                    :label="
+                      d.ignored_at
+                        ? '已忽略'
+                        : tasks.find((t) => t.id === d.predecessor_id)?.status === 'completed'
+                          ? '已正式完成'
+                          : '待正式完成'
+                    "
+                  />
                 </div>
-                <p v-if="d.ignored_at" class="mt-1 text-xs text-ink-muted">
+                <p v-if="d.ignored_at" class="mt-1 text-meta text-ink-muted">
                   {{ d.ignore_reason }} · {{ formatDateTime(d.ignored_at) }}
                 </p>
                 <form
@@ -337,7 +363,7 @@ function submitReport(input: ProgressReportInput) {
             </ul>
             <form
               v-if="canManage && task.is_leaf && task.status === 'pending'"
-              class="mt-3 flex flex-wrap items-end gap-2"
+              class="mt-3 flex flex-wrap items-end gap-2 rounded-control border border-line p-3"
               @submit.prevent="emit('dependency', task, predecessor)"
             >
               <label class="form-label grow">
@@ -363,7 +389,7 @@ function submitReport(input: ProgressReportInput) {
 
       <template v-else-if="tab === 'activity'">
         <div class="flex items-center justify-between">
-          <h4 class="text-xs font-semibold tracking-wide text-ink-subtle uppercase">任务活动</h4>
+          <h4 class="text-meta font-semibold tracking-wide text-ink-subtle uppercase">任务活动</h4>
           <button
             class="btn btn-ghost btn-sm"
             type="button"
@@ -373,31 +399,37 @@ function submitReport(input: ProgressReportInput) {
             {{ historyLoading ? '加载中…' : '刷新' }}
           </button>
         </div>
-        <p v-if="historyLoading && !history.length" class="mt-3 text-xs text-ink-muted">
+        <p v-if="historyLoading && !history.length" class="mt-3 text-caption text-ink-muted">
           正在加载活动记录…
         </p>
-        <ol v-else-if="history.length" class="mt-3 space-y-3">
-          <li
-            v-for="h in history"
-            :key="h.id"
-            class="border-l-2 border-line pl-3 text-xs text-ink-muted"
-          >
-            <p class="font-medium text-ink">{{ h.event_type }}</p>
-            <p class="mt-0.5">{{ formatDateTime(h.created_at) }}</p>
-            <p class="mt-1">
+        <ol v-else-if="history.length" class="mt-3 space-y-4">
+          <li v-for="h in history" :key="h.id" class="relative pl-5">
+            <span
+              class="absolute top-1.5 left-0 h-2 w-2 rounded-full border-2 border-surface bg-line-strong"
+              aria-hidden="true"
+            />
+            <span
+              class="absolute top-3.5 bottom-0 left-[3px] w-px bg-line last:hidden"
+              aria-hidden="true"
+            />
+            <p class="text-caption font-medium text-ink">{{ h.event_type }}</p>
+            <p class="mt-0.5 text-meta text-ink-subtle">{{ formatDateTime(h.created_at) }}</p>
+            <p class="mt-1 text-caption text-ink-muted">
               {{ taskStatusLabel[h.old_status] }} → {{ taskStatusLabel[h.new_status] }} · 上报
               {{ h.old_progress }}% → {{ h.new_progress }}%
             </p>
-            <p v-if="h.reason" class="mt-1 whitespace-pre-wrap text-ink">{{ h.reason }}</p>
+            <p v-if="h.reason" class="mt-1 text-caption whitespace-pre-wrap text-ink">
+              {{ h.reason }}
+            </p>
           </li>
         </ol>
-        <p v-else class="mt-3 text-xs text-ink-muted">暂无活动记录。</p>
+        <p v-else class="mt-3 text-caption text-ink-muted">暂无活动记录。</p>
       </template>
 
       <template v-else-if="tab === 'settings'">
-        <div class="space-y-5">
+        <div class="space-y-4">
           <form
-            class="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2"
+            class="grid gap-3 rounded-control border border-line p-4 sm:grid-cols-2"
             @submit.prevent="emit('weight', task, weight, weightReason)"
           >
             <label class="form-label">
@@ -418,7 +450,7 @@ function submitReport(input: ProgressReportInput) {
             <button class="btn sm:col-span-2" type="submit">变更权重并保留快照</button>
           </form>
           <form
-            class="flex flex-wrap items-end gap-2 rounded-lg border border-line p-3"
+            class="flex flex-wrap items-end gap-2 rounded-control border border-line p-4"
             @submit.prevent="emit('move', task, parent || null)"
           >
             <label class="form-label grow">
@@ -438,7 +470,7 @@ function submitReport(input: ProgressReportInput) {
           </form>
           <form
             v-if="task.can_cancel"
-            class="flex flex-wrap items-end gap-2 rounded-lg border border-danger/20 bg-danger-soft/40 p-3"
+            class="flex flex-wrap items-end gap-2 rounded-control border border-danger/25 bg-danger-soft/50 p-4"
             @submit.prevent="emit('cancel', task, cancelReason)"
           >
             <label class="form-label grow">
@@ -447,7 +479,7 @@ function submitReport(input: ProgressReportInput) {
             </label>
             <button class="btn btn-danger" type="submit">取消任务</button>
           </form>
-          <p v-if="task.cancellation_reason" class="text-xs text-ink-muted">
+          <p v-if="task.cancellation_reason" class="text-caption text-ink-muted">
             取消原因：{{ task.cancellation_reason }}
           </p>
         </div>

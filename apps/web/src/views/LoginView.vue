@@ -61,7 +61,7 @@ async function submit(): Promise<void> {
 <template>
   <div class="grid min-h-screen bg-canvas lg:grid-cols-[minmax(0,1fr)_minmax(420px,520px)]">
     <section
-      class="relative hidden flex-col justify-between overflow-hidden border-r border-line bg-surface px-10 py-10 lg:flex"
+      class="auth-pattern relative hidden flex-col justify-between overflow-hidden border-r border-line bg-surface px-10 py-10 lg:flex"
     >
       <RouterLink to="/login" class="flex items-center gap-2.5">
         <span
@@ -99,7 +99,7 @@ async function submit(): Promise<void> {
     </section>
 
     <section class="flex items-center justify-center px-4 py-10 sm:px-8">
-      <div class="w-full max-w-[380px]">
+      <div class="card w-full max-w-[400px] p-6 shadow-pop sm:p-7">
         <div class="mb-8 flex items-center gap-2.5 lg:hidden">
           <span
             class="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-sm font-semibold text-white"

@@ -5,6 +5,7 @@ import * as api from '@/api/contributions'
 import { getProject, listProjectMembers } from '@/api/projects'
 import AlertBanner from '@/components/ui/AlertBanner.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import SkeletonPanel from '@/components/ui/SkeletonPanel.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useTeamsStore } from '@/stores/teams'
@@ -224,11 +225,20 @@ const memberName = (id: string) => memberDisplayName(data.value?.members, id)
         </button>
       </template>
     </PageHeader>
-    <AlertBanner v-if="error" tone="danger" :message="error" />
+    <AlertBanner v-if="error" tone="danger" :message="error">
+      <template #action>
+        <button
+          type="button"
+          class="btn btn-sm"
+          :disabled="loading || pending"
+          @click="resource.reload()"
+        >
+          重试
+        </button>
+      </template>
+    </AlertBanner>
     <AlertBanner v-if="pending" tone="info" message="正在提交，请勿重复操作…" />
-    <div v-if="loading" class="card space-y-2 p-4">
-      <div v-for="i in 3" :key="i" class="skeleton h-20" />
-    </div>
+    <SkeletonPanel v-if="loading" :cards="3" />
     <AlertBanner
       v-if="auth.user && context === null"
       tone="warning"

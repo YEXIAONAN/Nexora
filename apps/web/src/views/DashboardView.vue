@@ -10,13 +10,16 @@ import { listTeamMembers, type TeamMember } from '@/api/teams'
 import AlertBanner from '@/components/ui/AlertBanner.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import ErrorState from '@/components/ui/ErrorState.vue'
 import MetricCard from '@/components/ui/MetricCard.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import SkeletonDashboard from '@/components/ui/SkeletonDashboard.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
+import { useSkeleton } from '@/composables/useSkeleton'
 import { useAuthStore } from '@/stores/auth'
 import { useTeamsStore } from '@/stores/teams'
 import { useUiStore } from '@/stores/ui'
-import { teamRoleLabel } from '@/utils/format'
+import { formatRelativeFromNow, teamRoleLabel } from '@/utils/format'
 
 interface MyTask {
   task: Task
@@ -28,6 +31,11 @@ interface ProjectStat {
   leaf_count: number
   completed_leaves: number
   task_count: number
+}
+
+interface TaskEntry {
+  task: Task
+  project: Project
 }
 
 const auth = useAuthStore()
@@ -42,6 +50,8 @@ const myTasks = ref<MyTask[]>([])
 const reviews = ref<PendingReview[]>([])
 const members = ref<TeamMember[]>([])
 const stats = ref<Record<string, ProjectStat>>({})
+const taskEntries = ref<TaskEntry[]>([])
+const loadedTeamId = ref<string | null>(null)
 let generation = 0
 let controller: AbortController | null = null
 
@@ -51,6 +61,7 @@ const activeProjects = computed(() =>
   projects.value.filter((project) => project.status === 'active'),
 )
 const openTasks = computed(() => myTasks.value.filter(({ task }) => task.status !== 'completed'))
+const overdueTasks = computed(() => openTasks.value.filter(({ task }) => isOverdue(task)))
 const memberNames = computed(() => {
   const map = new Map<string, string>()
   for (const member of members.value)
@@ -62,6 +73,54 @@ const teamSummary = computed(() => {
   if (!team.value) return '先创建或加入一个团队，开始管理项目与任务。'
   return `${teamRoleLabel(team.value.my_role)} · ${members.value.length} 名成员 · ${projects.value.length} 个项目`
 })
+
+const skeletonLoading = computed(
+  () => loading.value || (teams.loading && loadedTeamId.value !== teamId.value),
+)
+const showSkeleton = useSkeleton(skeletonLoading)
+
+const statusCounts = computed(() => {
+  const counts = {
+    pending: 0,
+    in_progress: 0,
+    awaiting_review: 0,
+    completed: 0,
+    rejected: 0,
+    cancelled: 0,
+  }
+  for (const { task } of taskEntries.value) counts[task.status] += 1
+  return counts
+})
+const statusTotal = computed(() =>
+  Object.values(statusCounts.value).reduce((sum, value) => sum + value, 0),
+)
+const statusSegments = computed(() => {
+  const total = statusTotal.value || 1
+  const segments = [
+    {
+      key: 'pending',
+      label: '待开始',
+      tone: 'bg-ink-subtle/60',
+      count: statusCounts.value.pending,
+    },
+    { key: 'in_progress', label: '进行中', tone: 'bg-info', count: statusCounts.value.in_progress },
+    {
+      key: 'awaiting_review',
+      label: '待验收',
+      tone: 'bg-warning',
+      count: statusCounts.value.awaiting_review,
+    },
+    { key: 'rejected', label: '已驳回', tone: 'bg-danger', count: statusCounts.value.rejected },
+    { key: 'completed', label: '已完成', tone: 'bg-accent', count: statusCounts.value.completed },
+  ].filter((segment) => segment.count > 0)
+  return segments.map((segment) => ({ ...segment, width: `${(segment.count / total) * 100}%` }))
+})
+
+const recentActivity = computed(() =>
+  [...taskEntries.value]
+    .sort((a, b) => b.task.updated_at.localeCompare(a.task.updated_at))
+    .slice(0, 6),
+)
 
 const priorityTone: Record<Task['priority'], 'neutral' | 'warning' | 'danger'> = {
   low: 'neutral',
@@ -111,7 +170,26 @@ function isOverdue(task: Task): boolean {
   )
 }
 
+function dueInfo(task: Task): { text: string; tone: string } | null {
+  if (!task.planned_end_at) return null
+  const end = new Date(task.planned_end_at)
+  const days = Math.ceil((end.getTime() - Date.now()) / 86_400_000)
+  if (isOverdue(task)) {
+    return { text: `已逾期 ${Math.max(1, -days)} 天`, tone: 'text-danger' }
+  }
+  if (task.status === 'completed' || task.status === 'cancelled') {
+    return { text: `${end.getMonth() + 1}/${end.getDate()} 截止`, tone: 'text-ink-subtle' }
+  }
+  if (days <= 1) return { text: '今天截止', tone: 'text-warning' }
+  if (days <= 3) return { text: `剩 ${days} 天`, tone: 'text-warning' }
+  return { text: `${end.getMonth() + 1}/${end.getDate()} 截止`, tone: 'text-ink-subtle' }
+}
+
 function taskLink(item: MyTask): string {
+  return `/teams/${item.project.team_id}/projects/${item.project.id}?task=${item.task.id}`
+}
+
+function activityLink(item: TaskEntry): string {
   return `/teams/${item.project.team_id}/projects/${item.project.id}?task=${item.task.id}`
 }
 
@@ -119,17 +197,25 @@ function reviewLink(review: PendingReview): string {
   return `/teams/${teamId.value}/projects/${review.project_id}?task=${review.task_id}`
 }
 
+function clear(): void {
+  projects.value = []
+  myTasks.value = []
+  reviews.value = []
+  members.value = []
+  stats.value = {}
+  taskEntries.value = []
+  loadedTeamId.value = null
+}
+
 async function load(): Promise<void> {
   const currentTeamId = teamId.value
   if (!currentTeamId) {
     loading.value = false
-    projects.value = []
-    myTasks.value = []
-    reviews.value = []
-    members.value = []
-    stats.value = {}
+    failed.value = null
+    clear()
     return
   }
+  if (loadedTeamId.value !== currentTeamId) clear()
   const current = ++generation
   controller?.abort()
   controller = new AbortController()
@@ -143,10 +229,6 @@ async function load(): Promise<void> {
       pendingReviews(currentTeamId).catch(() => []),
     ])
     if (current !== generation) return
-    projects.value = projectList
-    members.value = memberList
-    reviews.value = pending
-
     const active = projectList.filter((project) => project.status === 'active').slice(0, 12)
     const trees = await Promise.all(
       active.map((project) =>
@@ -156,8 +238,12 @@ async function load(): Promise<void> {
       ),
     )
     if (current !== generation) return
+    projects.value = projectList
+    members.value = memberList
+    reviews.value = pending
     const mine: MyTask[] = []
     const nextStats: Record<string, ProjectStat> = {}
+    const entries: TaskEntry[] = []
     for (const entry of trees) {
       if (!entry) continue
       const { project, tree } = entry
@@ -169,6 +255,7 @@ async function load(): Promise<void> {
         task_count: tree.tasks.length,
       }
       for (const task of tree.tasks) {
+        entries.push({ task, project })
         const involved =
           task.owner_id === auth.user?.id || task.collaborator_ids.includes(auth.user?.id ?? '')
         if (involved && task.status !== 'completed' && task.status !== 'cancelled') {
@@ -184,6 +271,8 @@ async function load(): Promise<void> {
     })
     myTasks.value = mine
     stats.value = nextStats
+    taskEntries.value = entries
+    loadedTeamId.value = currentTeamId
   } catch (reason) {
     if (current !== generation) return
     if (reason instanceof DOMException && reason.name === 'AbortError') return
@@ -224,14 +313,20 @@ function goTeam(): void {
   <div class="page-stack">
     <PageHeader
       eyebrow="工作台"
-      :title="team ? team.name : '欢迎使用 Nexora'"
+      :title="team ? team.name : skeletonLoading ? '正在载入工作台' : '欢迎使用 Nexora'"
       :description="
         team
           ? `${teamSummary}。这里汇总你当前团队的待办、审核与项目进展。`
-          : '先创建或加入一个团队，开始管理项目与任务。'
+          : skeletonLoading
+            ? '正在加载当前团队与任务数据…'
+            : '先创建或加入一个团队，开始管理项目与任务。'
       "
     >
       <template #actions>
+        <button type="button" class="btn" :disabled="!team || loading" @click="load">
+          <AppIcon name="refresh" :size="15" :class="loading ? 'animate-spin' : ''" />
+          刷新
+        </button>
         <button type="button" class="btn" :disabled="!team" @click="goCreateTask">
           <AppIcon name="plus" :size="15" />
           新建任务
@@ -243,13 +338,19 @@ function goTeam(): void {
       </template>
     </PageHeader>
 
-    <AlertBanner v-if="failed" tone="danger" :message="failed">
+    <ErrorState
+      v-if="failed && loadedTeamId === null"
+      title="工作台数据加载失败"
+      :message="failed"
+      @retry="load"
+    />
+    <AlertBanner v-else-if="failed" tone="danger" :message="failed">
       <template #action>
-        <button type="button" class="btn btn-sm" @click="load">重试</button>
+        <button type="button" class="btn btn-sm" :disabled="loading" @click="load">重试</button>
       </template>
     </AlertBanner>
 
-    <div v-if="!team && !loading" class="card">
+    <div v-if="!failed && !team && !loading && !teams.loading" class="card">
       <EmptyState
         icon="users"
         title="还没有可用的团队"
@@ -262,25 +363,29 @@ function goTeam(): void {
       </EmptyState>
     </div>
 
-    <template v-else>
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <template v-if="loading">
-          <div v-for="i in 4" :key="i" class="skeleton h-[116px]" />
-        </template>
-        <template v-else>
+    <template v-else-if="!failed || loadedTeamId !== null">
+      <SkeletonDashboard v-if="showSkeleton" />
+      <template v-else>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <MetricCard
             label="进行中的项目"
             :value="activeProjects.length"
             :hint="`共 ${projects.length} 个项目`"
             icon="folder"
+            tone="accent"
             :to="teamId ? `/teams/${teamId}/projects` : ''"
           />
           <MetricCard
             label="分配给我的待办"
             :value="openTasks.length"
-            hint="按优先级与截止时间排序"
+            :hint="
+              overdueTasks.length
+                ? `其中 ${overdueTasks.length} 个已逾期`
+                : '按优先级与截止时间排序'
+            "
             icon="check"
             to="/my-tasks"
+            :tone="overdueTasks.length ? 'warning' : 'default'"
           />
           <MetricCard
             label="待我审核"
@@ -292,55 +397,67 @@ function goTeam(): void {
           <MetricCard
             label="团队成员"
             :value="members.length"
-            hint="当前团队的活跃成员"
+            :hint="team ? `${teamRoleLabel(team.my_role)} · 数据按团队隔离` : '当前团队的活跃成员'"
             icon="users"
             :to="teamId ? `/teams/${teamId}/members` : ''"
           />
-        </template>
-      </div>
+        </div>
 
-      <div class="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <section class="card">
-          <div class="card-header">
-            <div>
-              <h3 class="card-title">我的待办</h3>
-              <p class="card-description">按优先级与截止时间排序，点击进入任务详情。</p>
+        <div
+          class="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]"
+        >
+          <section class="card overflow-hidden">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">我的待办</h3>
+                <p class="card-description">按优先级与截止时间排序，点击进入任务详情。</p>
+              </div>
+              <RouterLink to="/my-tasks" class="btn btn-sm">全部任务</RouterLink>
             </div>
-            <RouterLink to="/my-tasks" class="btn btn-sm">全部任务</RouterLink>
-          </div>
-          <div v-if="loading" class="space-y-2 p-4">
-            <div v-for="i in 4" :key="i" class="skeleton h-14" />
-          </div>
-          <EmptyState
-            v-else-if="myTasks.length === 0"
-            icon="check"
-            title="暂时没有分配给你的任务"
-            description="创建项目后，把任务分配给自己或团队成员。"
-          >
-            <template #action>
-              <button type="button" class="btn btn-sm" @click="goCreateTask">新建任务</button>
-            </template>
-          </EmptyState>
-          <ul v-else class="divide-y divide-line">
-            <li v-for="item in myTasks.slice(0, 6)" :key="item.task.id">
-              <RouterLink
-                :to="taskLink(item)"
-                class="flex items-start gap-3 px-5 py-3 transition-colors hover:bg-surface-hover"
-              >
-                <span
-                  class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
-                  :class="item.task.priority === 'urgent' ? 'bg-danger' : 'bg-accent'"
-                  aria-hidden="true"
-                />
-                <div class="min-w-0 flex-1">
-                  <p class="truncate text-body font-medium text-ink">{{ item.task.title }}</p>
-                  <p class="mt-0.5 truncate text-caption text-ink-muted">
-                    {{ item.project.name }} · 负责人 {{ ownerName(item.task) }}
-                  </p>
-                </div>
-                <div class="flex shrink-0 flex-col items-end gap-1.5">
-                  <div class="flex items-center gap-1.5">
+            <EmptyState
+              v-if="myTasks.length === 0"
+              icon="check"
+              title="暂时没有分配给你的任务"
+              description="创建项目后，把任务分配给自己或团队成员。"
+            >
+              <template #action>
+                <button type="button" class="btn btn-sm" @click="goCreateTask">
+                  创建第一个任务
+                </button>
+              </template>
+            </EmptyState>
+            <ul v-else class="divide-y divide-line">
+              <li v-for="item in myTasks.slice(0, 6)" :key="item.task.id">
+                <RouterLink
+                  :to="taskLink(item)"
+                  class="group flex items-center gap-3 px-5 py-3 transition-colors hover:bg-surface-hover"
+                >
+                  <span
+                    class="h-2 w-2 shrink-0 rounded-full"
+                    :class="{
+                      'bg-danger': item.task.priority === 'urgent',
+                      'bg-warning': item.task.priority === 'high',
+                      'bg-accent': !['urgent', 'high'].includes(item.task.priority),
+                    }"
+                    aria-hidden="true"
+                  />
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-body font-medium text-ink">{{ item.task.title }}</p>
+                    <p class="mt-0.5 flex flex-wrap items-center gap-x-2 text-meta text-ink-subtle">
+                      <span class="truncate">{{ item.project.name }}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{{ ownerName(item.task) }}</span>
+                      <template v-if="dueInfo(item.task)">
+                        <span aria-hidden="true">·</span>
+                        <span :class="dueInfo(item.task)!.tone">{{
+                          dueInfo(item.task)!.text
+                        }}</span>
+                      </template>
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-1.5">
                     <StatusBadge
+                      v-if="item.task.priority === 'high' || item.task.priority === 'urgent'"
                       :label="priorityLabel[item.task.priority]"
                       :tone="priorityTone[item.task.priority]"
                     />
@@ -348,140 +465,262 @@ function goTeam(): void {
                       :label="taskStatusLabel[item.task.status]"
                       :tone="statusTone(item.task.status)"
                     />
+                    <AppIcon
+                      name="arrow-right"
+                      :size="14"
+                      class="text-ink-subtle opacity-0 transition-opacity group-hover:opacity-100"
+                    />
                   </div>
-                  <span
-                    v-if="item.task.planned_end_at"
-                    class="text-meta"
-                    :class="isOverdue(item.task) ? 'text-danger' : 'text-ink-subtle'"
-                  >
-                    截止 {{ item.task.planned_end_at.slice(0, 10) }}
-                  </span>
-                </div>
-              </RouterLink>
-            </li>
-          </ul>
-        </section>
-
-        <section class="card">
-          <div class="card-header">
-            <div>
-              <h3 class="card-title">待我审核</h3>
-              <p class="card-description">只有被授权的审核人可以处理。</p>
+                </RouterLink>
+              </li>
+            </ul>
+            <div
+              v-if="myTasks.length > 6"
+              class="border-t border-line px-5 py-2.5 text-center text-meta text-ink-subtle"
+            >
+              还有 {{ myTasks.length - 6 }} 个待办，前往「我的任务」查看全部
             </div>
-            <span class="badge">{{ reviews.length }}</span>
-          </div>
-          <div v-if="loading" class="space-y-2 p-4">
-            <div v-for="i in 3" :key="i" class="skeleton h-14" />
-          </div>
-          <EmptyState
-            v-else-if="reviews.length === 0"
-            icon="inbox"
-            title="没有待审核的成果"
-            description="成员提交成果后，被授权的审核人会在这里看到。"
-          />
-          <ul v-else class="divide-y divide-line">
-            <li v-for="review in reviews.slice(0, 5)" :key="review.submission_version_id">
-              <RouterLink
-                :to="reviewLink(review)"
-                class="flex items-start gap-3 px-5 py-3 transition-colors hover:bg-surface-hover"
-              >
-                <div class="min-w-0 flex-1">
-                  <p class="truncate text-body font-medium text-ink">{{ review.task_title }}</p>
-                  <p class="mt-0.5 truncate text-caption text-ink-muted">
-                    {{ review.project_name }} · {{ review.author_name }} · v{{ review.version }}
+          </section>
+
+          <div class="flex flex-col gap-5">
+            <section class="card overflow-hidden">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">待我审核</h3>
+                  <p class="card-description">只有被授权的审核人可以处理。</p>
+                </div>
+                <span class="badge" :class="reviews.length ? 'badge-warning' : ''">{{
+                  reviews.length
+                }}</span>
+              </div>
+              <EmptyState
+                v-if="reviews.length === 0"
+                icon="inbox"
+                title="没有待审核的成果"
+                description="成员提交成果后，被授权的审核人会在这里看到。"
+              />
+              <ul v-else class="divide-y divide-line">
+                <li v-for="review in reviews.slice(0, 5)" :key="review.submission_version_id">
+                  <RouterLink
+                    :to="reviewLink(review)"
+                    class="group flex items-center gap-3 px-5 py-3 transition-colors hover:bg-surface-hover"
+                  >
+                    <div class="min-w-0 flex-1">
+                      <p class="truncate text-body font-medium text-ink">{{ review.task_title }}</p>
+                      <p class="mt-0.5 truncate text-meta text-ink-subtle">
+                        {{ review.project_name }} · {{ review.author_name }} · v{{ review.version }}
+                      </p>
+                    </div>
+                    <AppIcon
+                      name="arrow-right"
+                      :size="15"
+                      class="shrink-0 text-ink-subtle transition-transform group-hover:translate-x-0.5"
+                    />
+                  </RouterLink>
+                </li>
+              </ul>
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">贡献与奖金</h3>
+                  <p class="card-description">
+                    两个独立流程，结果仅对获授权成员可见，所有核定保留审计记录。
                   </p>
                 </div>
-                <AppIcon name="arrow-right" :size="15" class="mt-1 shrink-0 text-ink-subtle" />
-              </RouterLink>
-            </li>
-          </ul>
-        </section>
-      </div>
-
-      <section class="card overflow-hidden">
-        <div class="card-header">
-          <div>
-            <h3 class="card-title">进行中的项目</h3>
-            <p class="card-description">有效进度按叶子任务工作量汇总，取消任务不参与计算。</p>
+              </div>
+              <div class="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2 xl:grid-cols-1">
+                <RouterLink
+                  v-if="teamId"
+                  :to="`/teams/${teamId}/contribution-results`"
+                  class="group flex items-center gap-3 rounded-control border border-line px-3 py-2.5 transition-colors hover:border-line-strong hover:bg-surface-hover"
+                >
+                  <span class="icon-tile icon-tile-accent h-8 w-8 rounded-[9px]">
+                    <AppIcon name="layers" :size="15" />
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="block text-caption font-medium text-ink">我的贡献结果</span>
+                    <span class="block text-meta text-ink-subtle">查看正式核定与收件记录</span>
+                  </span>
+                  <AppIcon
+                    name="arrow-right"
+                    :size="14"
+                    class="text-ink-subtle transition-transform group-hover:translate-x-0.5"
+                  />
+                </RouterLink>
+                <RouterLink
+                  v-if="teamId"
+                  :to="`/teams/${teamId}/bonus-results`"
+                  class="group flex items-center gap-3 rounded-control border border-line px-3 py-2.5 transition-colors hover:border-line-strong hover:bg-surface-hover"
+                >
+                  <span class="icon-tile h-8 w-8 rounded-[9px]">
+                    <AppIcon name="award" :size="15" />
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="block text-caption font-medium text-ink">我的奖金结果</span>
+                    <span class="block text-meta text-ink-subtle">查看已发布批次与模拟发放</span>
+                  </span>
+                  <AppIcon
+                    name="arrow-right"
+                    :size="14"
+                    class="text-ink-subtle transition-transform group-hover:translate-x-0.5"
+                  />
+                </RouterLink>
+              </div>
+            </section>
           </div>
-          <RouterLink v-if="teamId" :to="`/teams/${teamId}/projects`" class="btn btn-sm">
-            全部项目
-          </RouterLink>
         </div>
-        <div v-if="loading" class="grid gap-3 p-5 sm:grid-cols-2">
-          <div v-for="i in 2" :key="i" class="skeleton h-24" />
-        </div>
-        <EmptyState
-          v-else-if="activeProjects.length === 0"
-          icon="folder"
-          title="还没有进行中的项目"
-          description="创建第一个项目，然后拆分任务并分配给成员。"
+
+        <div
+          class="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]"
         >
-          <template #action>
-            <button type="button" class="btn btn-primary btn-sm" @click="goCreateProject">
-              创建项目
-            </button>
-          </template>
-        </EmptyState>
-        <div v-else class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>项目</th>
-                <th>状态</th>
-                <th class="w-[220px]">有效进度</th>
-                <th>任务</th>
-                <th class="hidden lg:table-cell">负责人</th>
-                <th class="hidden xl:table-cell">创建时间</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="project in activeProjects.slice(0, 6)"
-                :key="project.id"
-                class="row-clickable"
-                @click="router.push(`/teams/${project.team_id}/projects/${project.id}`)"
-              >
-                <td>
-                  <p class="font-medium text-ink">{{ project.name }}</p>
-                  <p class="mt-0.5 line-clamp-1 max-w-[420px] text-caption text-ink-muted">
-                    {{ project.description || '暂无项目描述' }}
-                  </p>
-                </td>
-                <td>
-                  <StatusBadge label="进行中" tone="success" dot />
-                </td>
-                <td>
-                  <div class="flex items-center gap-3">
-                    <div class="progress-track w-full max-w-[140px]">
+          <section class="card overflow-hidden">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">项目进展</h3>
+                <p class="card-description">有效进度按叶子任务工作量汇总，取消任务不参与计算。</p>
+              </div>
+              <RouterLink v-if="teamId" :to="`/teams/${teamId}/projects`" class="btn btn-sm">
+                全部项目
+              </RouterLink>
+            </div>
+
+            <div v-if="statusTotal > 0" class="border-b border-line px-5 py-4">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <p class="text-caption font-medium text-ink">任务状态分布</p>
+                <p class="text-meta text-ink-subtle">共 {{ statusTotal }} 个任务</p>
+              </div>
+              <div class="segmented-bar mt-2.5" role="img" aria-label="任务状态分布">
+                <span
+                  v-for="segment in statusSegments"
+                  :key="segment.key"
+                  :class="segment.tone"
+                  :style="{ width: segment.width }"
+                />
+              </div>
+              <div class="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5 text-meta text-ink-muted">
+                <span
+                  v-for="segment in statusSegments"
+                  :key="segment.key"
+                  class="inline-flex items-center gap-1.5"
+                >
+                  <span class="h-1.5 w-1.5 rounded-full" :class="segment.tone" aria-hidden="true" />
+                  {{ segment.label }} {{ segment.count }}
+                </span>
+              </div>
+            </div>
+
+            <EmptyState
+              v-if="activeProjects.length === 0"
+              icon="folder"
+              title="还没有进行中的项目"
+              description="创建第一个项目，然后拆分任务并分配给成员。"
+            >
+              <template #action>
+                <button type="button" class="btn btn-primary btn-sm" @click="goCreateProject">
+                  创建项目
+                </button>
+              </template>
+            </EmptyState>
+            <ul v-else class="divide-y divide-line">
+              <li v-for="project in activeProjects.slice(0, 6)" :key="project.id">
+                <RouterLink
+                  :to="`/teams/${project.team_id}/projects/${project.id}`"
+                  class="group flex flex-col gap-2 px-5 py-3.5 transition-colors hover:bg-surface-hover sm:flex-row sm:items-center sm:gap-5"
+                >
+                  <div class="min-w-0 sm:w-[38%]">
+                    <p
+                      class="truncate text-body font-medium text-ink transition-colors group-hover:text-accent-strong"
+                    >
+                      {{ project.name }}
+                    </p>
+                    <p class="mt-0.5 truncate text-meta text-ink-subtle">
+                      负责人 {{ leadName(project) }} ·
+                      {{ projectStat(project)?.task_count ?? 0 }} 个任务
+                    </p>
+                  </div>
+                  <div class="flex flex-1 items-center gap-3">
+                    <div class="progress-track flex-1">
                       <div
                         class="progress-bar"
                         :style="{ width: `${(projectStat(project)?.progress_bps ?? 0) / 100}%` }"
                       />
                     </div>
-                    <span class="w-14 text-right text-caption font-medium text-ink">
+                    <span class="w-16 shrink-0 text-right text-caption font-medium text-ink">
                       {{ progressText(project) }}
                     </span>
                   </div>
-                </td>
-                <td class="text-caption text-ink-muted">
-                  {{ projectStat(project)?.task_count ?? 0 }} 个
-                </td>
-                <td class="hidden text-caption text-ink-muted lg:table-cell">
-                  {{ leadName(project) }}
-                </td>
-                <td class="hidden text-caption text-ink-subtle xl:table-cell">
-                  {{ project.created_at.slice(0, 10) }}
-                </td>
-                <td class="text-right">
-                  <AppIcon name="arrow-right" :size="15" class="text-ink-subtle" />
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                  <span class="hidden shrink-0 text-meta text-ink-subtle lg:block">
+                    {{ projectStat(project)?.completed_leaves ?? 0 }}/{{
+                      projectStat(project)?.leaf_count ?? 0
+                    }}
+                    叶子完成
+                  </span>
+                  <AppIcon
+                    name="arrow-right"
+                    :size="15"
+                    class="hidden shrink-0 text-ink-subtle transition-transform group-hover:translate-x-0.5 sm:block"
+                  />
+                </RouterLink>
+              </li>
+            </ul>
+          </section>
+
+          <div class="flex flex-col gap-5">
+            <section class="card overflow-hidden">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">最近任务动态</h3>
+                  <p class="card-description">按任务更新时间汇总。</p>
+                </div>
+              </div>
+              <EmptyState
+                v-if="recentActivity.length === 0"
+                icon="activity"
+                title="暂无任务动态"
+                description="任务创建或更新后，会在这里显示最近的变更。"
+              />
+              <ul v-else class="divide-y divide-line">
+                <li v-for="item in recentActivity" :key="item.task.id">
+                  <RouterLink
+                    :to="activityLink(item)"
+                    class="flex items-center gap-3 px-5 py-2.5 transition-colors hover:bg-surface-hover"
+                  >
+                    <span
+                      class="icon-tile h-7 w-7 rounded-[8px]"
+                      :class="item.task.status === 'completed' ? 'icon-tile-accent' : ''"
+                    >
+                      <AppIcon
+                        :name="
+                          item.task.status === 'completed'
+                            ? 'check'
+                            : item.task.status === 'awaiting_review'
+                              ? 'inbox'
+                              : 'activity'
+                        "
+                        :size="13"
+                      />
+                    </span>
+                    <div class="min-w-0 flex-1">
+                      <p class="truncate text-caption font-medium text-ink">
+                        {{ item.task.title }}
+                      </p>
+                      <p class="truncate text-meta text-ink-subtle">
+                        {{ item.project.name }} · {{ ownerName(item.task) }} ·
+                        {{ taskStatusLabel[item.task.status] }}
+                      </p>
+                    </div>
+                    <span class="shrink-0 text-meta text-ink-subtle">
+                      {{ formatRelativeFromNow(item.task.updated_at) }}
+                    </span>
+                  </RouterLink>
+                </li>
+              </ul>
+            </section>
+          </div>
         </div>
-      </section>
+      </template>
     </template>
   </div>
 </template>

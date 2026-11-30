@@ -5,15 +5,15 @@ import { useUiStore } from '@/stores/ui'
 const ui = useUiStore()
 
 const toneClasses: Record<string, string> = {
-  success: 'border-accent/30 bg-surface text-ink',
-  error: 'border-danger/30 bg-surface text-ink',
-  info: 'border-line bg-surface text-ink',
+  success: 'border-line bg-surface',
+  error: 'border-line bg-surface',
+  info: 'border-line bg-surface',
 }
 
-const iconClasses: Record<string, string> = {
-  success: 'text-accent-strong',
-  error: 'text-danger',
-  info: 'text-ink-muted',
+const iconTile: Record<string, string> = {
+  success: 'icon-tile-accent',
+  error: 'icon-tile-danger',
+  info: '',
 }
 </script>
 
@@ -22,29 +22,24 @@ const iconClasses: Record<string, string> = {
     class="pointer-events-none fixed inset-x-0 bottom-4 z-[60] flex flex-col items-center gap-2 px-4 sm:bottom-6"
     aria-live="polite"
   >
-    <TransitionGroup
-      enter-active-class="transition duration-150"
-      enter-from-class="translate-y-2 opacity-0"
-      leave-active-class="transition duration-150"
-      leave-to-class="translate-y-1 opacity-0"
-    >
+    <TransitionGroup name="toast">
       <div
         v-for="toast in ui.toasts"
         :key="toast.id"
-        class="pointer-events-auto flex w-full max-w-md items-start gap-2.5 rounded-control border px-4 py-3 text-body shadow-pop"
+        class="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-control border px-3.5 py-2.5 text-body shadow-pop"
         :class="toneClasses[toast.tone]"
         role="status"
       >
-        <AppIcon
-          :name="toast.tone === 'success' ? 'check' : toast.tone === 'error' ? 'alert' : 'bell'"
-          :size="16"
-          class="mt-0.5 shrink-0"
-          :class="iconClasses[toast.tone]"
-        />
-        <span class="min-w-0 grow leading-5">{{ toast.text }}</span>
+        <span class="icon-tile h-7 w-7 rounded-[8px]" :class="iconTile[toast.tone]">
+          <AppIcon
+            :name="toast.tone === 'success' ? 'check' : toast.tone === 'error' ? 'alert' : 'bell'"
+            :size="14"
+          />
+        </span>
+        <span class="min-w-0 grow leading-5 text-ink">{{ toast.text }}</span>
         <button
           type="button"
-          class="shrink-0 rounded p-0.5 text-ink-subtle hover:text-ink"
+          class="shrink-0 rounded p-0.5 text-ink-subtle transition-colors hover:text-ink"
           aria-label="关闭提示"
           @click="ui.dismiss(toast.id)"
         >

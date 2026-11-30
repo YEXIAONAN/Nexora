@@ -8,6 +8,7 @@ import AlertBanner from '@/components/ui/AlertBanner.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageTabs from '@/components/ui/PageTabs.vue'
+import SkeletonPanel from '@/components/ui/SkeletonPanel.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import BonusRoundWorkspace from '@/components/bonus/BonusRoundWorkspace.vue'
 import {
@@ -168,10 +169,12 @@ onBeforeUnmount(() => {
         </template>
       </AlertBanner>
     </div>
-    <AlertBanner v-else-if="error" tone="danger" :message="error" />
-    <div v-else-if="loading" class="card space-y-2 p-4">
-      <div v-for="i in 3" :key="i" class="skeleton h-20" />
-    </div>
+    <AlertBanner v-else-if="error" tone="danger" :message="error">
+      <template #action>
+        <button type="button" class="btn btn-sm" :disabled="loading" @click="load">重试</button>
+      </template>
+    </AlertBanner>
+    <SkeletonPanel v-else-if="loading" :cards="3" />
 
     <template v-else-if="ready && round">
       <section class="grid grid-cols-1 gap-5 lg:grid-cols-3">

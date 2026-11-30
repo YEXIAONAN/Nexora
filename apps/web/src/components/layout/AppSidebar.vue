@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
 import AppIcon from '@/components/ui/AppIcon.vue'
+import SkeletonBlock from '@/components/ui/SkeletonBlock.vue'
 import type { IconName } from '@/components/ui/icons'
 import { useAuthStore } from '@/stores/auth'
 import { useTeamsStore } from '@/stores/teams'
@@ -69,6 +70,21 @@ const administration: NavItem[] = [
   { label: '系统状态', to: '/admin/system', icon: 'activity' },
 ]
 
+const currentTeam = computed(() => teams.currentTeam)
+const teamInitial = computed(() => {
+  const name = currentTeam.value?.name?.trim() ?? ''
+  return name ? name.slice(0, 2).toUpperCase() : 'N'
+})
+const userInitials = computed(() => {
+  const name = auth.displayName.trim()
+  return name ? name.slice(0, 2).toUpperCase() : 'N'
+})
+const userRole = computed(() => {
+  if (auth.user?.system_root) return 'ROOT'
+  if (auth.user?.platform_admin) return '平台管理员'
+  return '成员'
+})
+
 function isActive(item: NavItem): boolean {
   if (item.match) return route.path.startsWith(item.match)
   if (item.to === '/') return route.path === '/'
@@ -79,34 +95,32 @@ function isActive(item: NavItem): boolean {
 
 <template>
   <div>
-    <Transition
-      enter-active-class="transition-opacity duration-150"
-      enter-from-class="opacity-0"
-      leave-active-class="transition-opacity duration-150"
-      leave-to-class="opacity-0"
-    >
+    <Transition name="modal">
       <div
         v-if="open"
-        class="fixed inset-0 z-30 bg-black/40 lg:hidden"
+        class="fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px] lg:hidden"
         aria-hidden="true"
         @click="$emit('close')"
       />
     </Transition>
 
     <aside
-      class="fixed inset-y-0 left-0 z-40 flex w-[268px] flex-col border-r border-line bg-surface transition-transform duration-200 lg:w-[var(--sidebar-width)] lg:translate-x-0"
+      class="fixed inset-y-0 left-0 z-40 flex w-[272px] flex-col border-r border-line bg-surface transition-transform duration-200 lg:w-[var(--sidebar-width)] lg:translate-x-0"
       :class="open ? 'translate-x-0' : '-translate-x-full'"
       aria-label="主导航"
     >
       <div class="flex h-[var(--topbar-height)] shrink-0 items-center justify-between px-4">
-        <RouterLink to="/" class="flex items-center gap-2.5" @click="$emit('close')">
+        <RouterLink to="/" class="group flex items-center gap-2.5" @click="$emit('close')">
           <span
-            class="flex h-7 w-7 items-center justify-center rounded-control bg-accent text-meta font-semibold text-accent-contrast"
+            class="flex h-8 w-8 items-center justify-center rounded-[9px] bg-accent text-[13px] font-bold text-accent-contrast"
             aria-hidden="true"
           >
             N
           </span>
-          <span class="text-title font-semibold tracking-tight text-ink">Nexora</span>
+          <span class="flex flex-col">
+            <span class="text-[15px] leading-5 font-semibold tracking-tight text-ink">Nexora</span>
+            <span class="text-[10px] leading-3 tracking-wide text-ink-subtle">团队协作平台</span>
+          </span>
         </RouterLink>
         <button
           type="button"
@@ -118,8 +132,53 @@ function isActive(item: NavItem): boolean {
         </button>
       </div>
 
+      <div class="px-3 pt-2 pb-1">
+        <p class="nav-group-label pt-0">工作空间</p>
+        <div
+          v-if="teams.loading && !currentTeam"
+          class="flex items-center gap-2.5 rounded-control border border-line px-2.5 py-2"
+          aria-hidden="true"
+        >
+          <SkeletonBlock width="32px" height="32px" radius="9px" />
+          <div class="flex-1 space-y-1.5">
+            <SkeletonBlock width="72%" height="9px" />
+            <SkeletonBlock width="46%" height="7px" />
+          </div>
+        </div>
+        <RouterLink
+          v-else-if="currentTeam"
+          to="/teams"
+          class="group flex items-center gap-2.5 rounded-control border border-line bg-surface px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-surface-hover"
+          @click="$emit('close')"
+        >
+          <span class="avatar h-8 w-8 rounded-[9px]" aria-hidden="true">{{ teamInitial }}</span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-caption font-semibold text-ink">{{
+              currentTeam.name
+            }}</span>
+            <span class="block truncate text-micro text-ink-subtle"
+              >{{ teamRoleLabel(currentTeam.my_role) }} · {{ teams.teams.length }} 个团队</span
+            >
+          </span>
+          <AppIcon
+            name="arrow-right"
+            :size="13"
+            class="shrink-0 text-ink-subtle transition-colors group-hover:text-ink-muted"
+          />
+        </RouterLink>
+        <RouterLink
+          v-else
+          to="/teams"
+          class="flex items-center gap-2.5 rounded-control border border-dashed border-line px-2.5 py-2 text-caption text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
+          @click="$emit('close')"
+        >
+          <span class="icon-tile h-8 w-8 rounded-[9px]"><AppIcon name="users" :size="15" /></span>
+          加入或创建团队
+        </RouterLink>
+      </div>
+
       <div class="flex-1 overflow-y-auto px-3 pb-4">
-        <p class="nav-group-label pt-2">工作区</p>
+        <p class="nav-group-label">工作区</p>
         <nav class="space-y-0.5" aria-label="工作区导航">
           <RouterLink
             v-for="item in workspace"
@@ -183,27 +242,24 @@ function isActive(item: NavItem): boolean {
       </div>
 
       <div class="shrink-0 border-t border-line px-3 py-3">
-        <div
-          v-if="teams.currentTeam"
-          class="rounded-control border border-line bg-surface-muted px-3 py-2.5"
+        <RouterLink
+          to="/settings"
+          class="flex items-center gap-2.5 rounded-control px-1.5 py-1.5 transition-colors hover:bg-surface-muted"
+          @click="$emit('close')"
         >
-          <div class="flex items-center justify-between gap-2">
-            <p class="text-micro font-medium tracking-wider text-ink-subtle uppercase">当前团队</p>
-            <span class="text-micro text-ink-subtle">{{
-              teamRoleLabel(teams.currentTeam.my_role)
+          <span class="avatar h-8 w-8" aria-hidden="true">{{ userInitials }}</span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-caption font-medium text-ink">{{
+              auth.displayName
             }}</span>
-          </div>
-          <p class="mt-0.5 truncate text-caption font-medium text-ink">
-            {{ teams.currentTeam.name }}
-          </p>
+            <span class="block truncate text-micro text-ink-subtle">{{ userRole }}</span>
+          </span>
+          <AppIcon name="settings" :size="15" class="text-ink-subtle" />
+        </RouterLink>
+        <div class="mt-2 flex items-center justify-between px-1.5 text-micro text-ink-subtle">
+          <span class="font-mono">v{{ appVersion }}</span>
+          <span>团队数据隔离</span>
         </div>
-        <div
-          v-else
-          class="rounded-control border border-dashed border-line px-3 py-2.5 text-caption text-ink-muted"
-        >
-          尚未加入团队
-        </div>
-        <p class="mt-2 px-1 font-mono text-micro text-ink-subtle">v{{ appVersion }}</p>
       </div>
     </aside>
   </div>

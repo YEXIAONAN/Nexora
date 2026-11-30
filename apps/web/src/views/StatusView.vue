@@ -62,7 +62,18 @@ const checkRows = [
       </template>
     </PageHeader>
 
-    <AlertBanner v-if="system.error" tone="danger" :message="system.error" />
+    <AlertBanner v-if="system.error" tone="danger" :message="system.error">
+      <template #action>
+        <button
+          type="button"
+          class="btn btn-sm"
+          :disabled="system.loading"
+          @click="system.refresh()"
+        >
+          重试
+        </button>
+      </template>
+    </AlertBanner>
 
     <section class="card">
       <div class="card-header">
