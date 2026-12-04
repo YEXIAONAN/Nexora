@@ -39,3 +39,5 @@ backups/
 
 # Private submission bytes; metadata is backed up separately in PostgreSQL.
 .data/
+agent.md
+agent.md
