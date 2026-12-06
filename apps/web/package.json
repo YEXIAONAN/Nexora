@@ -10,7 +10,11 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
-    ]
+    ],
+    "overrides": {
+      "js-beautify>glob": "^14.0.7",
+      "editorconfig>minimatch": "^11.0.10"
+    }
   },
   "scripts": {
     "dev": "vite",
