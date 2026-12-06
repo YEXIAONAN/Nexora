@@ -39,5 +39,9 @@ backups/
 
 # Private submission bytes; metadata is backed up separately in PostgreSQL.
 .data/
-agent.md
+
+# Local pnpm store (used when the global store is not writable, e.g. sandboxes)
+.pnpm-store/
+
+# Local-only agent instructions; never published
 agent.md
