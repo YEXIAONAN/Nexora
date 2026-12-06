@@ -354,6 +354,32 @@ func TestMetaRootInitialized(t *testing.T) {
 	}
 }
 
+func TestMetaOperatorFieldsRequireAnAdministratorSession(t *testing.T) {
+	f := newAuthAPIFixture(t, config.EnvironmentTest, 10)
+	f.bootstrapRoot("waiting")
+	cookie, _ := f.login("waiting", httpRootPassword)
+
+	anonymous := f.do(http.MethodGet, "/api/v1/meta", nil, nil, false)
+	if anonymous.Code != http.StatusOK {
+		t.Fatalf("anonymous meta = %d: %s", anonymous.Code, anonymous.Body.String())
+	}
+	for _, key := range []string{"commit", "build_time", "instance_id"} {
+		if strings.Contains(anonymous.Body.String(), `"`+key+`"`) {
+			t.Fatalf("anonymous meta leaked %s: %s", key, anonymous.Body.String())
+		}
+	}
+
+	operator := f.do(http.MethodGet, "/api/v1/meta", nil, cookie, false)
+	if operator.Code != http.StatusOK {
+		t.Fatalf("operator meta = %d: %s", operator.Code, operator.Body.String())
+	}
+	for _, key := range []string{"commit", "build_time", "instance_id"} {
+		if !strings.Contains(operator.Body.String(), `"`+key+`"`) {
+			t.Fatalf("operator meta is missing %s: %s", key, operator.Body.String())
+		}
+	}
+}
+
 func TestLoginValidationAndBadBodies(t *testing.T) {
 	f := newAuthAPIFixture(t, config.EnvironmentTest, 10)
 	missing := f.do(http.MethodPost, "/api/v1/auth/login", map[string]string{"username": "waiting"}, nil, true)

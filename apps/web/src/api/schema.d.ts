@@ -54,6 +54,11 @@ export interface paths {
         /**
          * 实例元数据
          * @description 返回构建信息、运行环境和安装实例 ID。安装实例 ID 来自 PostgreSQL 的 system_settings 表。
+         *
+         *     该端点在认证中间件之前挂载，因为登录页需要 root_initialized 与 registration_mode。
+         *     匿名请求只返回 name、version、channel、environment、root_initialized、
+         *     registration_mode 与 server_time；commit、build_time 与 instance_id 仅对携带平台管理员
+         *     会话的请求返回，避免未认证地暴露精确构建指纹与安装标识。
          */
         get: operations["getMeta"];
         put?: never;
@@ -1843,21 +1848,31 @@ export interface components {
             /** @example 0.1.0 */
             version: string;
             /**
-             * @description 构建使用的 Git 提交 SHA，未注入时为 none。
+             * @description 发布通道，当前固定为 alpha。
+             * @example alpha
+             */
+            channel: string;
+            /**
+             * @description 构建使用的 Git 提交 SHA。属于运维指纹，仅平台管理员会话返回；匿名请求省略该字段。
              * @example 4f3c2b1
              */
-            commit: string;
+            commit?: string;
             /**
-             * @description 构建时间（RFC 3339），未注入时为 unknown。
+             * @description 构建时间（RFC 3339）。仅平台管理员会话返回；匿名请求省略该字段。
              * @example 2026-10-29T12:00:00Z
              */
-            build_time: string;
+            build_time?: string;
             /** @enum {string} */
             environment: "development" | "test" | "production";
-            /** @description 安装实例 ID；基线迁移未执行时为 null。 */
-            instance_id: string | null;
-            /** @description 是否已完成 ROOT 引导；身份表不可用时为 null。 */
+            /** @description 安装实例 ID。仅平台管理员会话返回；匿名请求或基线迁移未执行时省略该字段。 */
+            instance_id?: string | null;
+            /** @description 是否已完成 ROOT 引导；身份表不可用时为 null。登录页需要该字段，因此始终返回。 */
             root_initialized: boolean | null;
+            /**
+             * @description 公共注册策略；登录页与注册页据此决定展示内容。
+             * @enum {string}
+             */
+            registration_mode: "open" | "invite" | "closed";
             /** Format: date-time */
             server_time: string;
         };

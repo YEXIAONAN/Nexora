@@ -126,9 +126,17 @@ func TestReadinessUnavailableWhenSchemaMissing(t *testing.T) {
 	}
 }
 
+// operatorMetaServer builds a test server whose caller counts as a platform
+// administrator, which is what unlocks the operator-only metadata fields.
+func operatorMetaServer(store SystemStore) *Server {
+	server := newTestServer(store)
+	server.SetMetaOperator(func(context.Context, *http.Request) bool { return true })
+	return server
+}
+
 func TestMeta(t *testing.T) {
 	store := &fakeSystemStore{installationID: "7c1f3f5e-0000-4000-8000-000000000000"}
-	recorder := performRequest(t, newTestServer(store).Handler(), http.MethodGet, "/api/v1/meta")
+	recorder := performRequest(t, operatorMetaServer(store).Handler(), http.MethodGet, "/api/v1/meta")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
@@ -147,11 +155,15 @@ func TestMeta(t *testing.T) {
 	if payload.Data.Environment != "test" {
 		t.Errorf("environment = %q", payload.Data.Environment)
 	}
+	if payload.Data.Commit == "" || payload.Data.BuildTime == "" {
+		t.Errorf("operator metadata missing build fingerprints: commit=%q build_time=%q",
+			payload.Data.Commit, payload.Data.BuildTime)
+	}
 }
 
 func TestMetaToleratesMissingInstallationID(t *testing.T) {
 	store := &fakeSystemStore{installErr: errors.New("not initialized")}
-	recorder := performRequest(t, newTestServer(store).Handler(), http.MethodGet, "/api/v1/meta")
+	recorder := performRequest(t, operatorMetaServer(store).Handler(), http.MethodGet, "/api/v1/meta")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
@@ -163,6 +175,35 @@ func TestMetaToleratesMissingInstallationID(t *testing.T) {
 	}
 	if payload.Data.InstanceID != nil {
 		t.Errorf("instance id should be null, got %v", *payload.Data.InstanceID)
+	}
+}
+
+// TestMetaHidesOperatorFieldsFromAnonymousCallers pins the public contract:
+// build fingerprints and the installation identifier must not be reachable
+// without an administrator session.
+func TestMetaHidesOperatorFieldsFromAnonymousCallers(t *testing.T) {
+	store := &fakeSystemStore{installationID: "7c1f3f5e-0000-4000-8000-000000000000"}
+	recorder := performRequest(t, newTestServer(store).Handler(), http.MethodGet, "/api/v1/meta")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	var meta map[string]json.RawMessage
+	if err := json.Unmarshal(payload["data"], &meta); err != nil {
+		t.Fatalf("decode data: %v", err)
+	}
+	for _, key := range []string{"commit", "build_time", "instance_id"} {
+		if _, ok := meta[key]; ok {
+			t.Fatalf("operator-only field %q leaked to an anonymous caller", key)
+		}
+	}
+	for _, key := range []string{"name", "version", "channel", "environment", "registration_mode", "server_time"} {
+		if _, ok := meta[key]; !ok {
+			t.Fatalf("public metadata field %q is missing", key)
+		}
 	}
 }
 
@@ -242,13 +283,17 @@ func TestDiagnosticResponseContracts(t *testing.T) {
 				if err := json.Unmarshal(body["data"], &meta); err != nil {
 					t.Fatal(err)
 				}
-				for _, key := range []string{"name", "version", "commit", "build_time", "environment", "instance_id", "server_time"} {
+				// This server has no auth service, so the caller is anonymous and
+				// receives only the fields the sign-in page needs.
+				for _, key := range []string{"name", "version", "channel", "environment", "registration_mode", "server_time"} {
 					if _, ok := meta[key]; !ok {
-						t.Fatalf("metadata required field missing: %s", key)
+						t.Fatalf("public metadata field missing: %s", key)
 					}
 				}
-				if string(meta["instance_id"]) != "null" {
-					t.Fatal("missing instance ID must remain explicit null")
+				for _, key := range []string{"commit", "build_time", "instance_id"} {
+					if _, ok := meta[key]; ok {
+						t.Fatalf("operator-only metadata field leaked to an anonymous caller: %s", key)
+					}
 				}
 				return
 			}
