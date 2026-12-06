@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.1.0-alpha.5] — 2026-12-06
+
+- 本节记录版本内容与实际验收；标签对应提交、最终合并与预发布状态以 [GitHub Releases](https://github.com/YEXIAONAN/Nexora/releases) 的远程记录为准。
+- 定位：内部 Alpha 预览；生产部署和真人团队试用尚未验收。本版本为安全加固与依赖治理版本，无业务功能变更，无新增数据库迁移。
+- 当前 API 默认版本与 Web 包版本已设为 `0.1.0-alpha.5`。
+
+### 安全加固：认证成本与请求身份
+
+- 登录与公开注册都在未认证路径上触发完整 Argon2id（64 MiB、t=3）。登录限流按「IP + 用户名」分桶，攻击者轮换用户名即可换桶，因此限流无法约束总并发哈希量。新增哈希闸门将并发上限固定为 `NEXORA_AUTH_HASH_CONCURRENCY`（默认 4，约 4×64 MiB 瞬时内存），超出等待预算返回 429。未知用户名的时序均衡校验同样纳入闸门，不再同时充当工作量放大器。
+- 公开注册此前无任何限流，且每次尝试都哈希一个新密码。现按客户端地址计数（`NEXORA_REGISTER_MAX_ATTEMPTS` / `NEXORA_REGISTER_WINDOW`）。
+- 反向代理部署下 API 只读取 `RemoteAddr`，所有请求共享代理地址。后果有三：登录限流退化为「按用户名全局锁定」（任意人故意失败 10 次即可让该账号在窗口内对所有人不可登录）；分布式密码喷洒完全不受约束；审计 `remote_ip` 失去溯源意义。现按 `NEXORA_TRUSTED_PROXIES` 白名单显式信任转发头，并**从右向左**解析 `X-Forwarded-For`——代理追加而非替换该头，左侧条目可由客户端伪造，右侧才是真实跳；对端不在白名单时一律忽略转发头。访问日志新增 `client_ip`，与既有 `remote_ip`（直连对端）并存。
+- CSRF 在静态请求头之外叠加 `Origin` 与 `Sec-Fetch-Site` 校验。静态头对浏览器场景有效，但只有一层；叠加来源校验后，即使后续放宽 CORS，其他源的页面也无法发起变更请求。
+
+### 安全加固：暴露面与容器
+
+- `/api/v1/meta` 挂载在认证中间件之前（登录页需要 `root_initialized` 与 `registration_mode`），此前同时向匿名调用者返回精确 `commit`、`build_time` 与安装 `instance_id`——对挑选攻击面的人而言是免费指纹。现于处理器内显式解析会话：匿名调用只返回 UI 所需字段，`commit` / `build_time` / `instance_id` 仅对平台管理员返回，任何解析失败均降级为匿名。
+- Web 容器 nginx 此前以 root 启动（仅监听 8080 并服务静态文件，root 无实际必要），现降权至镜像内置 `nginx` 用户；API 镜像此前已是非 root。
+- 过期与已撤销会话此前只靠查询时 `expires_at > now()` 过滤，行永不删除。现每小时清理超过 `NEXORA_SESSION_RETENTION`（默认 168h）的行，保留近期数据供事件复盘。
+
+### 依赖与工具链
+
+- `go.mod` 固定在 `go 1.26.1`。新增的 `govulncheck` 门禁报告 **25 个可达的标准库漏洞**（`net/http`、`crypto/tls`、`crypto/x509`、`os`、`net/textproto` 等），每条都带实际调用链，最高修复版本为 1.26.11。现语言与工具链下限提升至 `1.26.11`，Docker 构建镜像由浮动 `golang:1.26-alpine` 改为固定 `golang:1.26.11-alpine`，避免浮动 tag 静默回退。
+- `eslint` 依赖的 `cross-spawn 7.0.6` 含 2 项 high 与 1 项 critical 注入公告。父包范围 `^7.0.6` 本就允许修复版，锁文件刷新至 7.1.2，未改动任何依赖范围。
+- `vitest` 由 3.2.7 升级至 4.1.12。3.x 依赖 `tinypool ^1.1.1`，而修复版只存在于 2.x 线；4.1.12 已不再依赖 `tinypool`，一并清除其 2 项 critical 与 `vitest` / `@vitest/mocker` 的 2 项 moderate。285 项测试零改动通过。
+- `@typescript-eslint` 栈升级至 8.74.0：其 `typescript-estree` 改为要求 `minimatch ^11.0.1`，自然消除 2 项 moderate，无需改版本范围。
+- `@vue/test-utils` 引入的 `js-beautify` 钉死 `glob ^13.0.6` 与 `editorconfig ^3.0.2`，修复分别需要 `glob >= 14.0.6` 与 `minimatch >= 11.0.8`，上游任何版本都未放宽。核查确认 `js-beautify` 库入口 `js/index.js` 仅加载 `lib/beautify*`，`glob` 与 `editorconfig` 只出现在 `js/lib/cli.js`，而本项目从不执行该 CLI，因此以两条定向 override 将版本限制在一条**永不被加载**的代码路径上。
+- 结果：前端依赖图**任意严重级别 0 漏洞**，此前用于承认 tinypool 问题的 `pnpm.auditConfig.ignoreCves` 例外已全部移除。
+
+### CI 门禁
+
+- 新增 `govulncheck`（仅报告代码真正可达的符号）与 `pnpm audit`；后者在生产依赖上无条件阻塞，并在依赖图归零后将全图阈值由 `high` 收紧至 `moderate`，避免 moderate 逐步成为新常态。
+
+### 迁移与兼容性
+
+- 无新增迁移文件：迁移链保持 **v1–v11**，已发布迁移字节不变。
+- 新增 5 个环境变量，均有安全默认值：`NEXORA_AUTH_HASH_CONCURRENCY`、`NEXORA_REGISTER_MAX_ATTEMPTS`、`NEXORA_REGISTER_WINDOW`、`NEXORA_SESSION_RETENTION`、`NEXORA_TRUSTED_PROXIES`。
+- **部署需注意**：非 compose 部署若处于反向代理之后，必须设置 `NEXORA_TRUSTED_PROXIES`，否则仍按直连对端地址归因（启动时输出 warn）。compose 已默认 `172.16.0.0/12`；生产应收窄至负载均衡器实际地址，过宽会让同网段主机可伪造来源。
+- 工具链要求：Go **1.26.11+**（低于此版本会因标准库公告而无法通过新门禁）。
+- 行为变更：匿名调用 `/api/v1/meta` 不再返回 `commit`、`build_time`、`instance_id`；管理端「运行状态」页不受影响。
+
+### 实际验证记录（2026-12-06）
+
+- [x] 本地前端：`eslint`、`prettier --check`、`vue-tsc --noEmit`、OpenAPI 生成类型一致性检查全部通过。
+- [x] 本地 32 个文件 **285 项 Vitest 测试**通过；vitest 4 升级后无测试与配置改动。
+- [x] 本地脚本门禁：`make secret-scan`（8 项扫描器回归）、`source-hygiene`（4 项）、`script-safety-test`（4 项）通过。
+- [x] 本地依赖审计：`pnpm audit --prod --audit-level=moderate` 与 `pnpm audit --audit-level=moderate` 均通过（0 漏洞）。
+- [x] 本地 Go（go1.26.1）：`go build ./...`、`go vet ./...`、`gofmt -l` 干净，13 个包单元测试通过；工具链下限提升至 1.26.11 之后的编译与测试由远程 CI 承担。
+- [x] 远程 CI：安全加固 PR #19、依赖收尾 PR #23 与发布 PR #24 的七项 Job 全部 `completed / success`，含 go1.26.11 下的 `go test -race -tags=integration ./...` 集成测试与两个容器镜像构建。
+- [ ] `make e2e` 未在本轮执行：本轮无业务功能代码变更，Playwright 用例与构建产物未改动。
+
+发布门禁：本地启动、测试与两分支 CI 全部通过后，才创建 `v0.1.0-alpha.5` 标签与 prerelease；最终提交 CI 以远程 Release 记录为准，不用先前提交的 CI 代替。
+
+生产部署和真人团队试用仍是独立、未完成的验收事项，不用内部 Alpha 或自动化结果替代。
+
+使用与部署：[README](README.md) · [部署说明](docs/operations/deployment.md)。
+
 ## [0.1.0-alpha.4] — 2026-11-25
 
 - 本节记录版本内容与实际验收；标签对应提交、最终合并与预发布状态以 [GitHub Releases](https://github.com/YEXIAONAN/Nexora/releases) 的远程记录为准。
