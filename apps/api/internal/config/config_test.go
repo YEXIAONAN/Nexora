@@ -223,6 +223,116 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 	}
 }
 
+func TestAuthHardeningDefaults(t *testing.T) {
+	cfg, err := load(lookupFrom(map[string]string{"NEXORA_DATABASE_URL": testDSN}))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.AuthHashSlots != 4 {
+		t.Errorf("auth hash slots = %d, want 4", cfg.AuthHashSlots)
+	}
+	if cfg.RegisterMaxTries != 5 {
+		t.Errorf("register max tries = %d, want 5", cfg.RegisterMaxTries)
+	}
+	if cfg.RegisterWindow != time.Hour {
+		t.Errorf("register window = %v, want 1h", cfg.RegisterWindow)
+	}
+	if cfg.SessionRetention != 7*24*time.Hour {
+		t.Errorf("session retention = %v, want 168h", cfg.SessionRetention)
+	}
+	if len(cfg.TrustedProxies) != 0 {
+		t.Errorf("trusted proxies = %v, want none by default", cfg.TrustedProxies)
+	}
+}
+
+func TestAuthHardeningOverrides(t *testing.T) {
+	cfg, err := load(lookupFrom(map[string]string{
+		"NEXORA_DATABASE_URL":          testDSN,
+		"NEXORA_AUTH_HASH_CONCURRENCY": "2",
+		"NEXORA_REGISTER_MAX_ATTEMPTS": "9",
+		"NEXORA_REGISTER_WINDOW":       "30m",
+		"NEXORA_SESSION_RETENTION":     "48h",
+		"NEXORA_TRUSTED_PROXIES":       " 172.16.0.0/12 , 10.1.2.3 ",
+	}))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.AuthHashSlots != 2 {
+		t.Errorf("auth hash slots = %d, want 2", cfg.AuthHashSlots)
+	}
+	if cfg.RegisterMaxTries != 9 {
+		t.Errorf("register max tries = %d, want 9", cfg.RegisterMaxTries)
+	}
+	if cfg.RegisterWindow != 30*time.Minute {
+		t.Errorf("register window = %v, want 30m", cfg.RegisterWindow)
+	}
+	if cfg.SessionRetention != 48*time.Hour {
+		t.Errorf("session retention = %v, want 48h", cfg.SessionRetention)
+	}
+	// A bare address must normalize to a single-host prefix so the resolver
+	// only ever performs one containment test.
+	want := []string{"172.16.0.0/12", "10.1.2.3/32"}
+	if len(cfg.TrustedProxies) != len(want) {
+		t.Fatalf("trusted proxies = %v, want %v", cfg.TrustedProxies, want)
+	}
+	for i, entry := range want {
+		if cfg.TrustedProxies[i] != entry {
+			t.Errorf("trusted proxy %d = %q, want %q", i, cfg.TrustedProxies[i], entry)
+		}
+	}
+}
+
+func TestLoadRejectsInvalidAuthHardening(t *testing.T) {
+	tests := []struct {
+		name   string
+		env    map[string]string
+		errSub string
+	}{
+		{
+			name:   "hash concurrency below one",
+			env:    map[string]string{"NEXORA_DATABASE_URL": testDSN, "NEXORA_AUTH_HASH_CONCURRENCY": "0"},
+			errSub: "NEXORA_AUTH_HASH_CONCURRENCY",
+		},
+		{
+			name:   "register attempts below one",
+			env:    map[string]string{"NEXORA_DATABASE_URL": testDSN, "NEXORA_REGISTER_MAX_ATTEMPTS": "0"},
+			errSub: "NEXORA_REGISTER_MAX_ATTEMPTS",
+		},
+		{
+			name:   "register window not a duration",
+			env:    map[string]string{"NEXORA_DATABASE_URL": testDSN, "NEXORA_REGISTER_WINDOW": "soon"},
+			errSub: "NEXORA_REGISTER_WINDOW",
+		},
+		{
+			name:   "session retention not positive",
+			env:    map[string]string{"NEXORA_DATABASE_URL": testDSN, "NEXORA_SESSION_RETENTION": "-1h"},
+			errSub: "NEXORA_SESSION_RETENTION",
+		},
+		{
+			name:   "trusted proxy is not an address",
+			env:    map[string]string{"NEXORA_DATABASE_URL": testDSN, "NEXORA_TRUSTED_PROXIES": "proxy.internal"},
+			errSub: "NEXORA_TRUSTED_PROXIES",
+		},
+		{
+			name:   "trusted proxy has a malformed prefix",
+			env:    map[string]string{"NEXORA_DATABASE_URL": testDSN, "NEXORA_TRUSTED_PROXIES": "10.0.0.0/99"},
+			errSub: "NEXORA_TRUSTED_PROXIES",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := load(lookupFrom(tc.env))
+			if err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+			if !strings.Contains(err.Error(), tc.errSub) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tc.errSub)
+			}
+		})
+	}
+}
+
 func TestRedactedDatabaseURL(t *testing.T) {
 	const marker = "synthetic-password+/中文"
 	withPassword, _ := url.Parse(testDSN)

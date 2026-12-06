@@ -33,7 +33,16 @@ type Server struct {
 	authSvc          *auth.Service
 	authHandler      *auth.Handler
 	teamsHandler     *teams.Handler
+	clientIP         *httpx.ClientIPResolver
+	metaOperator     func(context.Context, *http.Request) bool
 	businessHandlers []RouteModule
+}
+
+// SetClientIPResolver installs the trusted-proxy aware client address
+// resolver. Leaving it unset makes the server report the direct peer address,
+// which is correct when the API is not behind a proxy.
+func (s *Server) SetClientIPResolver(resolver *httpx.ClientIPResolver) {
+	s.clientIP = resolver
 }
 
 // New builds an HTTP server binding. The auth dependencies may be nil in
@@ -49,6 +58,9 @@ func New(cfg config.Config, logger *slog.Logger, system SystemStore, authSvc *au
 func (s *Server) Handler() http.Handler {
 	router := chi.NewRouter()
 	router.Use(observability.RequestID)
+	// ClientIP runs before AccessLog and before authentication so that the
+	// access log, the login limiter and the audit trail share one address.
+	router.Use(observability.ClientIP(s.clientIP))
 	router.Use(observability.AccessLog(s.logger))
 	router.Use(observability.Recoverer(s.logger))
 	router.Use(observability.SecurityHeaders(s.cfg.Environment == config.EnvironmentProduction))

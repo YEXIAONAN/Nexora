@@ -14,9 +14,17 @@ RUN pnpm build
 
 FROM nginx:1.29-alpine
 
+# The official image starts its master process as root. Nothing in this image
+# needs that: it listens on 8080 and serves static files. Drop to the
+# unprivileged `nginx` user that the base image already provides, after handing
+# it the runtime paths nginx writes to (pid file, cache and log directories).
+RUN chown -R nginx:nginx /var/cache/nginx /run /var/log/nginx
+
 COPY infra/docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY infra/docker/security-headers.conf /etc/nginx/security-headers.conf
 COPY --from=build /app/dist /usr/share/nginx/html
+
+USER nginx
 
 EXPOSE 8080
 

@@ -145,6 +145,61 @@ jobs:
       - name: Test scanner and scan source files
         run: make secret-scan
 
+  vulnerabilities:
+    name: Dependency vulnerabilities
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/api/go.mod
+          cache-dependency-path: apps/api/go.sum
+
+      # govulncheck matches the module graph against the Go vulnerability
+      # database and only reports symbols the code actually reaches, so it stays
+      # actionable. It is deliberately blocking: an advisory that is reachable
+      # at runtime must be fixed or explicitly upgraded, not silently ignored.
+      - name: Scan Go modules for known vulnerabilities
+        working-directory: apps/api
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
+
+      # Production dependencies are what the bundle actually contains, so they
+      # must stay clean unconditionally.
+      - name: Audit production dependencies
+        working-directory: apps/web
+        run: pnpm audit --prod --audit-level=high
+
+      # High and critical advisories block the build anywhere in the graph. The
+      # only exceptions are the two dev-only tinypool CVEs listed under
+      # pnpm.auditConfig.ignoreCves in apps/web/package.json: they live in the
+      # vitest worker pool, never ship in the bundle, and clearing them requires
+      # a vitest 3 -> 4 major upgrade that belongs in its own change. Moderate
+      # findings stay visible through Dependabot without stopping other work.
+      - name: Audit frontend dependencies
+        working-directory: apps/web
+        run: pnpm audit --audit-level=high
+
   containers:
     name: Containers
     runs-on: ubuntu-latest

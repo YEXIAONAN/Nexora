@@ -169,6 +169,21 @@ func (r *Repository) RevokeUserSessions(ctx context.Context, tx pgx.Tx, userID u
 	return tag.RowsAffected(), nil
 }
 
+// DeleteExpiredSessions removes session rows that can no longer authenticate
+// anything: expired before cutoff, or revoked before cutoff. The retention
+// window exists so that recent rows remain available for incident review;
+// nothing older has security value, and without this the table grows forever.
+func (r *Repository) DeleteExpiredSessions(ctx context.Context, cutoff time.Time) (int64, error) {
+	tag, err := r.pool.Exec(ctx, `
+		DELETE FROM sessions
+		WHERE expires_at < $1
+		   OR (revoked_at IS NOT NULL AND revoked_at < $1)`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired sessions: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (r *Repository) HasPlatformRole(ctx context.Context, q querier, userID uuid.UUID, role string) (bool, error) {
 	var exists bool
 	err := q.QueryRow(ctx, `

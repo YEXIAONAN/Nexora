@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"time"
 
@@ -100,7 +99,7 @@ func (h *Handler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.svc.Login(r.Context(), req.Username, req.Password, r.UserAgent(), clientIP(r))
+	result, err := h.svc.Login(r.Context(), req.Username, req.Password, r.UserAgent(), reqctx.ClientIP(r.Context()))
 	if err != nil {
 		h.writeServiceError(w, r, err)
 		return
@@ -124,7 +123,7 @@ func (h *Handler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeBody(w, r, h.logger, &req) {
 		return
 	}
-	user, err := h.svc.Register(r.Context(), req.Username, req.DisplayName, req.Email, req.Password)
+	user, err := h.svc.Register(r.Context(), req.Username, req.DisplayName, req.Email, req.Password, reqctx.ClientIP(r.Context()))
 	if err != nil {
 		h.writeServiceError(w, r, err)
 		return
@@ -400,12 +399,4 @@ func (h *Handler) clearSessionCookie(w http.ResponseWriter) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
