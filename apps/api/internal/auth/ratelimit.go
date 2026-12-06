@@ -5,9 +5,11 @@ import (
 	"time"
 )
 
-// LoginLimiter counts recent login failures per key (client IP + username)
-// with a sliding window. It is per-process, which matches the single-instance
-// deployment of ADR 0001; a multi-replica deployment would need shared state.
+// LoginLimiter counts recent attempts per key with a sliding window. Login
+// keys on client IP + username; registration keys on client IP alone because
+// every attempt costs a full Argon2id hash. It is per-process, which matches the
+// single-instance deployment of ADR 0001; a multi-replica deployment would need
+// shared state.
 type LoginLimiter struct {
 	mu       sync.Mutex
 	failures map[string][]time.Time
@@ -32,8 +34,13 @@ func (l *LoginLimiter) Allow(key string) bool {
 	return len(l.prune(key)) < l.max
 }
 
-// RecordFailure registers a failed attempt.
-func (l *LoginLimiter) RecordFailure(key string) {
+// RecordFailure registers a failed login attempt.
+func (l *LoginLimiter) RecordFailure(key string) { l.Record(key) }
+
+// Record registers one attempt under key regardless of its outcome.
+// Registration reuses the counter because a successful sign-up is as expensive
+// as a failed login, so both must consume budget.
+func (l *LoginLimiter) Record(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.failures[key] = append(l.prune(key), l.now())

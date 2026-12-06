@@ -43,6 +43,21 @@ func RequestID(next http.Handler) http.Handler {
 	})
 }
 
+// ClientIP resolves the originating client address exactly once per request.
+//
+// It must run after RequestID and before AccessLog so that every downstream
+// layer — the access log, the login limiter and the audit trail — agrees on the
+// same address. Without trusted-proxy configuration the resolver reports the
+// direct peer, which is the proxy in a reverse-proxied deployment.
+func ClientIP(resolver *httpx.ClientIPResolver) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := resolver.Resolve(r.RemoteAddr, r.Header)
+			next.ServeHTTP(w, r.WithContext(reqctx.WithClientIP(r.Context(), ip)))
+		})
+	}
+}
+
 type responseRecorder struct {
 	http.ResponseWriter
 	status int
@@ -101,6 +116,9 @@ func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 				"bytes", recorder.bytes,
 				"duration_ms", time.Since(start).Milliseconds(),
 				"request_id", reqctx.RequestID(r.Context()),
+				// client_ip is the origin we act on (rate limits, audit); remote_ip
+				// stays the direct peer so proxy hops remain debuggable.
+				"client_ip", reqctx.ClientIP(r.Context()),
 				"remote_ip", r.RemoteAddr,
 			}
 			switch {

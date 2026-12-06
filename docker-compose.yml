@@ -51,6 +51,10 @@ services:
       NEXORA_LOG_LEVEL: info
       NEXORA_MIGRATE_ON_START: "false"
       NEXORA_ATTACHMENT_DIR: /app/.data/attachments
+      # The API is only reachable through the nginx `web` service on the compose
+      # bridge network. Trusting that block lets the API recover the real client
+      # address from X-Forwarded-For so per-client rate limiting actually works.
+      NEXORA_TRUSTED_PROXIES: ${NEXORA_TRUSTED_PROXIES:-172.16.0.0/12}
     volumes:
       - attachment_data:/app/.data/attachments
     ports:

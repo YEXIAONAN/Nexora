@@ -52,6 +52,8 @@ type Service struct {
 	repo             *Repository
 	audit            *audit.Repository
 	limiter          *LoginLimiter
+	registerLimiter  *LoginLimiter
+	gate             *HashGate
 	sessionTTL       time.Duration
 	logger           *slog.Logger
 	registrationMode RegistrationMode
@@ -60,6 +62,65 @@ type Service struct {
 
 func NewService(repo *Repository, auditRepo *audit.Repository, limiter *LoginLimiter, sessionTTL time.Duration, logger *slog.Logger) *Service {
 	return &Service{repo: repo, audit: auditRepo, limiter: limiter, sessionTTL: sessionTTL, logger: logger, registrationMode: RegistrationOpen}
+}
+
+// SetHashGate installs the bounded Argon2id executor. Without one the service
+// still works (the gate is nil), but production must always set it: the gate is
+// the only hard ceiling on concurrent 64 MiB hashes.
+func (s *Service) SetHashGate(gate *HashGate) { s.gate = gate }
+
+// SetRegisterLimiter installs the per-client-IP sign-up limiter.
+func (s *Service) SetRegisterLimiter(limiter *LoginLimiter) { s.registerLimiter = limiter }
+
+// withHashSlot runs fn while holding one Argon2id slot. Saturation becomes a
+// 429: shedding load is safer than queueing unbounded expensive work.
+func (s *Service) withHashSlot(ctx context.Context, fn func() error) error {
+	release, err := s.gate.Acquire(ctx, hashGateWait)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		return httpx.TooManyRequests("the authentication service is busy; retry shortly")
+	}
+	defer release()
+	return fn()
+}
+
+// hashPassword hashes a new password under the gate.
+func (s *Service) hashPassword(ctx context.Context, password string) (string, error) {
+	var hash string
+	err := s.withHashSlot(ctx, func() error {
+		var e error
+		hash, e = HashPassword(password)
+		if e != nil {
+			// httpx.Internal must never wrap a nil cause: it always returns a
+			// non-nil *APIError, which would turn success into failure.
+			return httpx.Internal(e)
+		}
+		return nil
+	})
+	return hash, err
+}
+
+// verifyPassword verifies a password under the gate.
+func (s *Service) verifyPassword(ctx context.Context, encoded, password string) (bool, error) {
+	verified := false
+	err := s.withHashSlot(ctx, func() error {
+		verified = VerifyPassword(encoded, password)
+		return nil
+	})
+	return verified, err
+}
+
+// verifyAgainstDummy burns a real Argon2id verification for unknown usernames
+// so that timing does not reveal account existence. It is gated like any other
+// hash, otherwise unauthenticated callers could force unbounded work simply by
+// guessing usernames that do not exist.
+func (s *Service) verifyAgainstDummy(ctx context.Context, password string) error {
+	return s.withHashSlot(ctx, func() error {
+		VerifyAgainstDummy(password)
+		return nil
+	})
 }
 
 // SetRegistrationMode configures the public sign-up policy at startup.
@@ -135,7 +196,11 @@ func (s *Service) Login(ctx context.Context, username, password, userAgent, clie
 	user, err := s.repo.UserByUsername(ctx, s.repo.pool, normalized)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		VerifyAgainstDummy(password)
+		// Equalize timing for unknown accounts, but only inside the hash gate:
+		// guessing usernames must not become an unauthenticated work amplifier.
+		if e := s.verifyAgainstDummy(ctx, password); e != nil {
+			return LoginResult{}, e
+		}
 		s.limiter.RecordFailure(key)
 		s.recordLoginFailure(ctx, normalized, "invalid_credentials")
 		return LoginResult{}, ErrInvalidCredentials
@@ -143,7 +208,11 @@ func (s *Service) Login(ctx context.Context, username, password, userAgent, clie
 		return LoginResult{}, httpx.Internal(err)
 	}
 
-	if !VerifyPassword(user.PasswordHash, password) {
+	verified, err := s.verifyPassword(ctx, user.PasswordHash, password)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if !verified {
 		s.limiter.RecordFailure(key)
 		s.recordLoginFailure(ctx, normalized, "invalid_credentials")
 		return LoginResult{}, ErrInvalidCredentials
@@ -230,9 +299,9 @@ func (s *Service) BootstrapRoot(ctx context.Context, username, password string) 
 	if fields := validateAccountFields(normalized, "", password); len(fields) > 0 {
 		return User{}, httpx.ValidationFailed(fields)
 	}
-	hash, err := HashPassword(password)
+	hash, err := s.hashPassword(ctx, password)
 	if err != nil {
-		return User{}, httpx.Internal(err)
+		return User{}, err
 	}
 	user := User{ID: uuid.New(), Username: normalized, DisplayName: normalized, PasswordHash: hash, SystemRoot: true, IsActive: true}
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
@@ -252,6 +321,20 @@ func (s *Service) BootstrapRoot(ctx context.Context, username, password string) 
 		return User{}, err
 	}
 	return user, nil
+}
+
+// PruneSessions deletes sessions that expired or were revoked before cutoff.
+// It is a maintenance operation invoked by the server process, not a request
+// handler, so it performs no authorization of its own.
+func (s *Service) PruneSessions(ctx context.Context, cutoff time.Time) (int64, error) {
+	removed, err := s.repo.DeleteExpiredSessions(ctx, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	if removed > 0 {
+		s.logger.Info("pruned expired sessions", "removed", removed, "cutoff", cutoff.UTC())
+	}
+	return removed, nil
 }
 
 // Account is the minimal account view shared with other modules (for example
@@ -296,9 +379,9 @@ func (s *Service) CreateUserAccount(ctx context.Context, actor reqctx.Identity, 
 	if msg := EmailFieldError(email); msg != "" {
 		return User{}, httpx.ValidationFailed(map[string]string{"email": msg})
 	}
-	hash, err := HashPassword(password)
+	hash, err := s.hashPassword(ctx, password)
 	if err != nil {
-		return User{}, httpx.Internal(err)
+		return User{}, err
 	}
 	user := User{ID: uuid.New(), Username: normalized, DisplayName: displayName, Email: email, PasswordHash: hash, IsActive: true}
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
@@ -326,10 +409,21 @@ func (s *Service) CreateUserAccount(ctx context.Context, actor reqctx.Identity, 
 
 // Register creates a normal account through the public sign-up policy. It
 // never grants platform or team authority; a pending invitation is claimed
-// later by username when the invitee opens the invitation inbox.
-func (s *Service) Register(ctx context.Context, username, displayName, email, password string) (User, error) {
+// later by username when the invitee opens the invitation inbox. Attempts are
+// rate limited per client address because each one costs a full Argon2id hash.
+func (s *Service) Register(ctx context.Context, username, displayName, email, password, clientIP string) (User, error) {
 	if s.registrationMode == RegistrationClosed {
 		return User{}, httpx.Forbidden("public registration is disabled on this installation")
+	}
+	// Public sign-up hashes a fresh password on every attempt, so it is exactly
+	// as expensive as a login while having no username to count against. Bound
+	// it per client address before any other work happens.
+	if s.registerLimiter != nil {
+		key := "register|" + clientIP
+		if !s.registerLimiter.Allow(key) {
+			return User{}, httpx.TooManyRequests("too many registration attempts; try again later")
+		}
+		s.registerLimiter.Record(key)
 	}
 	normalized := strings.ToLower(strings.TrimSpace(username))
 	if s.registrationMode == RegistrationInvite {
@@ -351,9 +445,9 @@ func (s *Service) Register(ctx context.Context, username, displayName, email, pa
 	if msg := EmailFieldError(email); msg != "" {
 		return User{}, httpx.ValidationFailed(map[string]string{"email": msg})
 	}
-	hash, err := HashPassword(password)
+	hash, err := s.hashPassword(ctx, password)
 	if err != nil {
-		return User{}, httpx.Internal(err)
+		return User{}, err
 	}
 	user := User{ID: uuid.New(), Username: normalized, DisplayName: displayName, Email: email, PasswordHash: hash, IsActive: true}
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
@@ -431,12 +525,16 @@ func (s *Service) ChangePassword(ctx context.Context, actor reqctx.Identity, cur
 	if err != nil {
 		return httpx.Internal(err)
 	}
-	if !VerifyPassword(user.PasswordHash, currentPassword) {
+	verified, err := s.verifyPassword(ctx, user.PasswordHash, currentPassword)
+	if err != nil {
+		return err
+	}
+	if !verified {
 		return httpx.ValidationFailed(map[string]string{"current_password": "is incorrect"})
 	}
-	hash, err := HashPassword(newPassword)
+	hash, err := s.hashPassword(ctx, newPassword)
 	if err != nil {
-		return httpx.Internal(err)
+		return err
 	}
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		if err := s.repo.UpdatePassword(ctx, tx, actor.UserID, hash); err != nil {

@@ -20,6 +20,7 @@ import (
 	"github.com/YEXIAONAN/Nexora/apps/api/internal/contributions"
 	"github.com/YEXIAONAN/Nexora/apps/api/internal/database"
 	"github.com/YEXIAONAN/Nexora/apps/api/internal/httpapi"
+	"github.com/YEXIAONAN/Nexora/apps/api/internal/httpx"
 	"github.com/YEXIAONAN/Nexora/apps/api/internal/observability"
 	"github.com/YEXIAONAN/Nexora/apps/api/internal/projects"
 	"github.com/YEXIAONAN/Nexora/apps/api/internal/submissions"
@@ -95,6 +96,8 @@ func run() error {
 		logger,
 	)
 	authSvc.SetRegistrationMode(auth.RegistrationMode(cfg.RegistrationMode))
+	authSvc.SetHashGate(auth.NewHashGate(cfg.AuthHashSlots))
+	authSvc.SetRegisterLimiter(auth.NewLoginLimiter(cfg.RegisterMaxTries, cfg.RegisterWindow))
 	authHandler := auth.NewHandler(authSvc, cfg.CookieSecure(), cfg.SessionTTL, logger)
 	teamsSvc := teams.NewService(teams.NewRepository(pool), authSvc, auditRepo, logger)
 	authSvc.SetInvitationChecker(teamsSvc)
@@ -106,22 +109,31 @@ func run() error {
 	submissionsSvc := submissions.NewService(submissions.NewRepository(pool), projectsSvc, tasksSvc)
 	submissionsSvc.SetStore(store)
 	contributionsSvc := contributions.NewService(contributions.NewRepository(pool), projectsSvc)
-	recoveryCtx, recoveryCancel := context.WithCancel(rootCtx)
-	recoveryDone := make(chan struct{})
-	defer func() { recoveryCancel(); <-recoveryDone }()
+	backgroundCtx, backgroundCancel := context.WithCancel(rootCtx)
+	backgroundDone := make(chan struct{})
+	defer func() { backgroundCancel(); <-backgroundDone }()
 	go func() {
-		defer close(recoveryDone)
+		defer close(backgroundDone)
 		tick := time.NewTicker(time.Hour)
 		defer tick.Stop()
 		for {
-			ctx, cancel := context.WithTimeout(recoveryCtx, 30*time.Second)
+			ctx, cancel := context.WithTimeout(backgroundCtx, 30*time.Second)
 			e := submissionsSvc.Sweep(ctx, time.Now().UTC())
 			cancel()
-			if e != nil && recoveryCtx.Err() == nil {
+			if e != nil && backgroundCtx.Err() == nil {
 				logger.Warn("attachment recovery will retry")
 			}
+			// Expired sessions share the hourly cadence. The retention window
+			// keeps recent rows available for incident review without letting
+			// the table grow without bound.
+			pruneCtx, pruneCancel := context.WithTimeout(backgroundCtx, 30*time.Second)
+			_, pruneErr := authSvc.PruneSessions(pruneCtx, time.Now().UTC().Add(-cfg.SessionRetention))
+			pruneCancel()
+			if pruneErr != nil && backgroundCtx.Err() == nil {
+				logger.Warn("session cleanup will retry", "error", database.SafeError(pruneErr))
+			}
 			select {
-			case <-recoveryCtx.Done():
+			case <-backgroundCtx.Done():
 				return
 			case <-tick.C:
 			}
@@ -141,6 +153,17 @@ func run() error {
 		)
 	}
 	server := httpapi.New(cfg, logger, system.NewRepository(pool), authSvc, authHandler, teamsHandler, modules...)
+
+	ipResolver, err := httpx.NewClientIPResolver(cfg.TrustedProxies)
+	if err != nil {
+		return fmt.Errorf("configure trusted proxies: %w", err)
+	}
+	server.SetClientIPResolver(ipResolver)
+	if !ipResolver.TrustsProxy() {
+		// Behind a reverse proxy this is the difference between per-client and
+		// single-bucket rate limiting, so make the omission visible at startup.
+		logger.Warn("NEXORA_TRUSTED_PROXIES is empty; forwarded headers are ignored and every request is attributed to the direct peer address")
+	}
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
