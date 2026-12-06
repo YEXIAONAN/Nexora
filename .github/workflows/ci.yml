@@ -188,17 +188,17 @@ jobs:
       # must stay clean unconditionally.
       - name: Audit production dependencies
         working-directory: apps/web
-        run: pnpm audit --prod --audit-level=high
+        run: pnpm audit --prod --audit-level=moderate
 
-      # High and critical advisories block the build anywhere in the graph. The
-      # only exceptions are the two dev-only tinypool CVEs listed under
-      # pnpm.auditConfig.ignoreCves in apps/web/package.json: they live in the
-      # vitest worker pool, never ship in the bundle, and clearing them requires
-      # a vitest 3 -> 4 major upgrade that belongs in its own change. Moderate
-      # findings stay visible through Dependabot without stopping other work.
+      # The whole graph is clean, so the gate holds that baseline: any advisory
+      # of any severity fails the build. Clearing the last ones required the
+      # scoped overrides documented in apps/web/package.json; a future finding
+      # has the same two options — upgrade, or record a reviewed exception —
+      # rather than drifting back to "moderate is fine". If this proves noisy,
+      # raise the level deliberately in a reviewed change instead of ignoring it.
       - name: Audit frontend dependencies
         working-directory: apps/web
-        run: pnpm audit --audit-level=high
+        run: pnpm audit --audit-level=moderate
 
   containers:
     name: Containers
