@@ -10,13 +10,7 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
-    ],
-    "auditConfig": {
-      "ignoreCves": [
-        "CVE-2026-104848",
-        "CVE-2026-104849"
-      ]
-    }
+    ]
   },
   "scripts": {
     "dev": "vite",
@@ -54,7 +48,7 @@
     "tailwindcss": "^4.3.3",
     "typescript": "~5.9.3",
     "vite": "^7.3.7",
-    "vitest": "^3.2.7",
+    "vitest": "^4.1.12",
     "vue-tsc": "^3.3.13"
   }
 }
