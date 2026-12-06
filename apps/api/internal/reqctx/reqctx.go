@@ -13,6 +13,7 @@ type contextKey int
 const (
 	requestIDKey contextKey = iota
 	identityKey
+	clientIPKey
 )
 
 // WithRequestID stores the request correlation identifier on the context.
@@ -25,6 +26,20 @@ func WithRequestID(ctx context.Context, requestID string) context.Context {
 func RequestID(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDKey).(string)
 	return id
+}
+
+// WithClientIP stores the originating client address on the context. It is
+// resolved once per request by the HTTP middleware chain so that rate limiting,
+// auditing and logging all agree on the same value.
+func WithClientIP(ctx context.Context, ip string) context.Context {
+	return context.WithValue(ctx, clientIPKey, ip)
+}
+
+// ClientIP returns the originating client address, or an empty string when the
+// request was not created by the HTTP middleware chain.
+func ClientIP(ctx context.Context) string {
+	ip, _ := ctx.Value(clientIPKey).(string)
+	return ip
 }
 
 // Identity is the authenticated caller resolved from a server-side session.

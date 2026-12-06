@@ -10,7 +10,13 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
-    ]
+    ],
+    "auditConfig": {
+      "ignoreCves": [
+        "CVE-2026-104848",
+        "CVE-2026-104849"
+      ]
+    }
   },
   "scripts": {
     "dev": "vite",

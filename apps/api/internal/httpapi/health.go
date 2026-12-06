@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/YEXIAONAN/Nexora/apps/api/internal/auth"
 	"github.com/YEXIAONAN/Nexora/apps/api/internal/database"
 	"github.com/YEXIAONAN/Nexora/apps/api/internal/httpx"
 	"github.com/YEXIAONAN/Nexora/apps/api/internal/version"
@@ -81,10 +82,10 @@ type metaData struct {
 	Name             string    `json:"name"`
 	Version          string    `json:"version"`
 	Channel          string    `json:"channel"`
-	Commit           string    `json:"commit"`
-	BuildTime        string    `json:"build_time"`
+	Commit           string    `json:"commit,omitempty"`
+	BuildTime        string    `json:"build_time,omitempty"`
 	Environment      string    `json:"environment"`
-	InstanceID       *string   `json:"instance_id"`
+	InstanceID       *string   `json:"instance_id,omitempty"`
 	RootInitialized  *bool     `json:"root_initialized"`
 	RegistrationMode string    `json:"registration_mode"`
 	ServerTime       time.Time `json:"server_time"`
@@ -99,21 +100,29 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 		Name:             "Nexora",
 		Version:          build.Version,
 		Channel:          "alpha",
-		Commit:           build.Commit,
-		BuildTime:        build.BuildTime,
 		Environment:      string(s.cfg.Environment),
 		ServerTime:       time.Now().UTC(),
 		RegistrationMode: s.cfg.RegistrationMode,
 	}
 
-	installationID, err := s.system.InstallationID(ctx)
-	switch {
-	case err == nil:
-		payload.InstanceID = &installationID
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		s.logger.Warn("meta: installation id lookup timed out", "error", database.SafeError(err))
-	default:
-		s.logger.Warn("meta: installation id unavailable", "error", database.SafeError(err))
+	// Exact build fingerprints and the installation identifier are useful to an
+	// operator and equally useful to someone choosing which exploit to try. This
+	// route is mounted before the auth middleware because the sign-in page needs
+	// it, so the session is resolved explicitly here: anonymous callers get only
+	// what the UI needs to render, administrators get the full record.
+	if s.metaCallerIsOperator(ctx, r) {
+		payload.Commit = build.Commit
+		payload.BuildTime = build.BuildTime
+
+		installationID, err := s.system.InstallationID(ctx)
+		switch {
+		case err == nil:
+			payload.InstanceID = &installationID
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+			s.logger.Warn("meta: installation id lookup timed out", "error", database.SafeError(err))
+		default:
+			s.logger.Warn("meta: installation id unavailable", "error", database.SafeError(err))
+		}
 	}
 
 	if s.authSvc != nil {
@@ -126,4 +135,32 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httpx.Data(w, http.StatusOK, payload)
+}
+
+// SetMetaOperator overrides the decision of who may see operator-only metadata.
+// Production leaves it unset so the built-in session check applies; tests inject
+// a decision directly because constructing a real session needs a database.
+func (s *Server) SetMetaOperator(fn func(context.Context, *http.Request) bool) {
+	s.metaOperator = fn
+}
+
+// metaCallerIsOperator reports whether the request carries a session belonging
+// to a platform administrator. Any failure — no cookie, unknown or expired
+// session, auth service absent — is treated as anonymous.
+func (s *Server) metaCallerIsOperator(ctx context.Context, r *http.Request) bool {
+	if s.metaOperator != nil {
+		return s.metaOperator(ctx, r)
+	}
+	if s.authSvc == nil {
+		return false
+	}
+	cookie, err := r.Cookie(auth.SessionCookieName)
+	if err != nil || cookie.Value == "" {
+		return false
+	}
+	identity, err := s.authSvc.Authenticate(ctx, cookie.Value)
+	if err != nil {
+		return false
+	}
+	return identity.SystemRoot || identity.PlatformAdmin
 }

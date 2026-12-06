@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -40,6 +41,11 @@ type Config struct {
 	SessionTTL        time.Duration
 	LoginMaxFailures  int
 	LoginWindow       time.Duration
+	AuthHashSlots     int
+	RegisterMaxTries  int
+	RegisterWindow    time.Duration
+	SessionRetention  time.Duration
+	TrustedProxies    []string
 	RegistrationMode  string
 }
 
@@ -64,6 +70,10 @@ func load(lookup func(string) string) (Config, error) {
 		SessionTTL:        12 * time.Hour,
 		LoginMaxFailures:  10,
 		LoginWindow:       15 * time.Minute,
+		AuthHashSlots:     4,
+		RegisterMaxTries:  5,
+		RegisterWindow:    time.Hour,
+		SessionRetention:  7 * 24 * time.Hour,
 	}
 	if raw := strings.TrimSpace(lookup("NEXORA_ENV")); raw != "" {
 		env := Environment(strings.ToLower(raw))
@@ -127,6 +137,21 @@ func load(lookup func(string) string) (Config, error) {
 		}
 		cfg.LoginMaxFailures = value
 	}
+	if cfg.RegisterWindow, err = durationFromEnv(lookup, "NEXORA_REGISTER_WINDOW", cfg.RegisterWindow); err != nil {
+		return Config{}, err
+	}
+	if cfg.SessionRetention, err = durationFromEnv(lookup, "NEXORA_SESSION_RETENTION", cfg.SessionRetention); err != nil {
+		return Config{}, err
+	}
+	if cfg.AuthHashSlots, err = intFromEnv(lookup, "NEXORA_AUTH_HASH_CONCURRENCY", cfg.AuthHashSlots); err != nil {
+		return Config{}, err
+	}
+	if cfg.RegisterMaxTries, err = intFromEnv(lookup, "NEXORA_REGISTER_MAX_ATTEMPTS", cfg.RegisterMaxTries); err != nil {
+		return Config{}, err
+	}
+	if cfg.TrustedProxies, err = cidrListFromEnv(lookup, "NEXORA_TRUSTED_PROXIES"); err != nil {
+		return Config{}, err
+	}
 
 	cfg.RegistrationMode = "open"
 	if cfg.Environment == EnvironmentProduction {
@@ -164,6 +189,18 @@ func load(lookup func(string) string) (Config, error) {
 	}
 	if cfg.LoginWindow <= 0 {
 		return Config{}, fmt.Errorf("NEXORA_LOGIN_WINDOW must be positive")
+	}
+	if cfg.AuthHashSlots < 1 {
+		return Config{}, fmt.Errorf("NEXORA_AUTH_HASH_CONCURRENCY must be at least 1 (got %d)", cfg.AuthHashSlots)
+	}
+	if cfg.RegisterMaxTries < 1 {
+		return Config{}, fmt.Errorf("NEXORA_REGISTER_MAX_ATTEMPTS must be at least 1 (got %d)", cfg.RegisterMaxTries)
+	}
+	if cfg.RegisterWindow <= 0 {
+		return Config{}, fmt.Errorf("NEXORA_REGISTER_WINDOW must be positive")
+	}
+	if cfg.SessionRetention <= 0 {
+		return Config{}, fmt.Errorf("NEXORA_SESSION_RETENTION must be positive")
 	}
 
 	if cfg.Environment == EnvironmentProduction && !filepath.IsAbs(cfg.AttachmentDir) {
@@ -231,6 +268,52 @@ func int32FromEnv(lookup func(string) string, name string, fallback int32) (int3
 		return 0, fmt.Errorf("%s must be an integer: %w", name, err)
 	}
 	return int32(value), nil
+}
+
+func intFromEnv(lookup func(string) string, name string, fallback int) (int, error) {
+	raw := strings.TrimSpace(lookup(name))
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an integer: %w", name, err)
+	}
+	return value, nil
+}
+
+// cidrListFromEnv parses a comma-separated list of IP addresses and CIDR
+// blocks. Bare addresses become single-host prefixes so the resolver only needs
+// one containment test.
+func cidrListFromEnv(lookup func(string) string, name string) ([]string, error) {
+	raw := strings.TrimSpace(lookup(name))
+	if raw == "" {
+		return nil, nil
+	}
+	entries := strings.Split(raw, ",")
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if !strings.Contains(entry, "/") {
+			ip := net.ParseIP(entry)
+			if ip == nil {
+				return nil, fmt.Errorf("%s entries must be IP addresses or CIDR blocks (got %q)", name, entry)
+			}
+			if ip.To4() != nil {
+				entry += "/32"
+			} else {
+				entry += "/128"
+			}
+		}
+		if _, _, err := net.ParseCIDR(entry); err != nil {
+			return nil, fmt.Errorf("%s has an invalid CIDR block %q", name, entry)
+		}
+		out = append(out, entry)
+	}
+	return out, nil
 }
 
 func durationFromEnv(lookup func(string) string, name string, fallback time.Duration) (time.Duration, error) {

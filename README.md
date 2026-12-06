@@ -84,7 +84,7 @@ Nexora/
 | 依赖 | 版本 |
 | --- | --- |
 | Docker + Docker Compose | Compose v2 |
-| Go | 1.26+ |
+| Go | 1.26.11+ |
 | Node.js | 22+ |
 | pnpm | 10.x |
 
